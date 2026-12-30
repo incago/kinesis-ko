@@ -67,7 +67,7 @@ the app shows which command it sent. that isn't confirmation that another app ac
 
 the hand acts out what the band reports, seen from the thumb side the way meta shows these gestures. it pinches for as long as you hold a pinch, turns around the pinch while you turn the dial, and replays a swipe along the index finger. the thumb and the fingertip it meets light up. sixteen dots circle the hand, one for each electrode on the band; while you turn, the ones your wrist points at light up. with reduce motion on, the hand stays still and only lights up. it isn't live finger tracking: the poses are fixed and the band's events choose between them. the mesh comes from [webxr input profiles](https://github.com/immersive-web/webxr-input-profiles), with its mit notice bundled. `scripts/export-hand.py` exports the mesh with its skeleton: the joints, a parent for each, and four bone weights per vertex. [hand reference notes](hand-references.md) cover the research.
 
-The wristband graphic is drawn with SwiftUI shapes.
+The Meta Neural Band product photo is credited to Meta via Gizmodo and excluded from the MIT license. See the [original notice](../Sources/Kinesis/Resources/Band-image-source.txt).
 
 ```sh
 swift test -Xswiftc -warnings-as-errors

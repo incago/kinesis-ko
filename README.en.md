@@ -4,11 +4,22 @@ Control your Mac with a Meta Neural Band and practice Korean handwriting on a de
 
 **[Download for macOS](https://github.com/incago/kinesis-ko/releases/latest)** · [한국어](README.md) · [Original Kinesis](https://github.com/callbacked/kinesis)
 
-## Where this fork starts
+![Kinesis KO overview with gesture mappings and the band sidebar](docs/screenshots/en-overview.png)
+
+## Changes from upstream Kinesis 0.5.0
 
 Kinesis KO is an independent community fork of [callbacked/kinesis](https://github.com/callbacked/kinesis), based on [the 0.5.0 handwriting commit](https://github.com/callbacked/kinesis/commit/5c78485f48c0758e2ce46ee11d3aaa070d827b75). The upstream project provides the native Bluetooth connection, gesture mappings, menu bar controls and experimental English handwriting. The original authors and Meta do not maintain or endorse this distribution.
 
-This fork adds Korean and English UI selection, a compact sidebar, device model discovery, active mode requests and Korean handwriting practice. If a remembered Bluetooth identifier stops responding, the app looks for a unique matching band name. It remembers the new route only after the existing enrollment is accepted and the input stream opens. This does not transfer enrollment to a different Mac.
+| Area | Upstream foundation | Additions in Kinesis KO |
+| --- | --- | --- |
+| Controls | Bluetooth connection, swipes, taps and pinch gestures | Active mode requests and recovery when the Bluetooth identifier changes |
+| Writing | Experimental English handwriting | Model discovery, guided Korean sentence practice, personal letter matching and Hangul composition |
+| Interface | SwiftUI window, hand visualization and menu bar | Korean and English interface, persistent sidebar and aligned page headers |
+| Diagnostics | Enrollment and connection status | Local Keychain backup, model inventory, firmware queries and experimental transfer tools |
+
+After five seconds without a response, Kinesis KO searches for a unique matching band name. It stores the new identifier only after the existing enrollment is accepted and the input stream opens. It does not choose between multiple matches or transfer registration to another Mac.
+
+[Compare this branch with its upstream starting point](https://github.com/incago/kinesis-ko/compare/5c78485f48c0758e2ce46ee11d3aaa070d827b75...main)
 
 ## Install and connect
 
@@ -21,6 +32,13 @@ The fork and upstream app share a bundle identifier, preferences and Keychain se
 ## Try Hangul
 
 Enable developer mode under **Band**, then choose **Write → 한글**. The training panel uses Korean labels. Turn on handwriting, select **문장 학습** and try “나도 가”. Press Space in the focused window to begin, write each syllable with a one-second pause between syllables, skip spaces and press Space again. Review the splits before applying patterns. **패턴 등록** lets you practice a single letter. Under **자모 입력**, write one letter at a time, select a candidate and use **복사** to copy composed text. Free-form Korean sentence transcription is outside the scope of this experiment.
+
+| Guided sentence practice | Letter candidates |
+| --- | --- |
+| [![Choosing a Korean sentence for training](docs/screenshots/en-sentence.png)](docs/screenshots/en-sentence.png) | [![Choosing a final consonant to complete 한글](docs/screenshots/en-jamo.png)](docs/screenshots/en-jamo.png) |
+| Write one syllable at a time and review the detected boundaries. | Select ㄹ to finish the word 한글. |
+
+Screenshots use a simulated band and synthetic input. They contain no personal handwriting or device data.
 
 ## Privacy and limitations
 
@@ -44,4 +62,6 @@ For a distribution build without a personal signing identity, use `KINESIS_PUBLI
 
 ## Credits
 
-[MIT license](LICENSE). Thanks to [callbacked/kinesis](https://github.com/callbacked/kinesis) for the original app and [Kinesis V2](https://github.com/weisser-dev/kinesis-v2) for the active mode and model discovery work. Firmware support draws on [896kb/band-core](https://gitlab.com/896kb/band-core) under its [MIT license](Packaging/LICENSE-band-core). The [hand model license](Sources/Kinesis/Resources/Hand-LICENSE.txt) is included. The wristband illustration uses SwiftUI shapes.
+[MIT license](LICENSE). Thanks to [callbacked/kinesis](https://github.com/callbacked/kinesis) for the original app and [Kinesis V2](https://github.com/weisser-dev/kinesis-v2) for the active mode and model discovery work. Firmware support draws on [896kb/band-core](https://gitlab.com/896kb/band-core) under its [MIT license](Packaging/LICENSE-band-core). The [hand model license](Sources/Kinesis/Resources/Hand-LICENSE.txt) is included.
+
+**Image exception.** The [Meta Neural Band product photo](Sources/Kinesis/Resources/neural-band.png) comes unchanged from upstream Kinesis. Credit goes to Meta, as published by Gizmodo. The photo, including its appearance in the screenshots, is excluded from the MIT license. See the [original attribution and notice](Sources/Kinesis/Resources/Band-image-source.txt).

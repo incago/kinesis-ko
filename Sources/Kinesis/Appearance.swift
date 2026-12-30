@@ -171,32 +171,14 @@ struct KinesisIconStyle: ButtonStyle {
     }
 }
 
-/// A schematic wristband drawn entirely with SwiftUI shapes.
 struct BandArtwork: View {
+    private static let image = Bundle.kinesis.url(forResource: "neural-band", withExtension: "png").flatMap(NSImage.init(contentsOf:))
     var body: some View {
         GeometryReader { geometry in
-            let size = min(geometry.size.width, geometry.size.height * 1.25)
-            ZStack {
-                Ellipse()
-                    .strokeBorder(KinesisStyle.ink.opacity(0.16), lineWidth: size * 0.13)
-                Ellipse()
-                    .strokeBorder(KinesisStyle.ink.opacity(0.8), lineWidth: size * 0.095)
-                Ellipse()
-                    .strokeBorder(KinesisStyle.secondary, style: StrokeStyle(
-                        lineWidth: size * 0.055, dash: [size * 0.008, size * 0.022]))
-                    .padding(size * 0.02)
-                Capsule()
-                    .fill(KinesisStyle.ink)
-                    .frame(width: size * 0.53, height: size * 0.19)
-                    .overlay {
-                        Image(systemName: "waveform").font(.system(size: size * 0.12, weight: .semibold))
-                            .foregroundStyle(KinesisStyle.fieldTop)
-                    }
-                    .offset(y: -size * 0.27)
+            if let image = Self.image {
+                Image(nsImage: image).resizable().scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
             }
-            .frame(width: size * 0.87, height: size * 0.66)
-            .rotationEffect(.degrees(-12))
-            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-        }.accessibilityHidden(true)
+        }.accessibilityLabel("Meta Neural Band product image")
     }
 }
