@@ -5,7 +5,11 @@ import KinesisCore
 /// every gyro, orientation, and gesture event is appended to a file as JSON lines,
 /// for offline analysis of the air cursor. It is off otherwise, and it never runs in tests.
 @MainActor final class MotionLog {
+    #if KINESIS_DEV
     static let shared = MotionLog(path: ProcessInfo.processInfo.environment["KINESIS_MOTION_LOG"])
+    #else
+    static let shared = MotionLog(path: nil)
+    #endif
     private var handle: FileHandle?
     /// While logging, every stream stays on: an analysis needs orientation even with the cursor off.
     var isOn: Bool { handle != nil }

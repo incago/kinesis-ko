@@ -22,15 +22,15 @@ struct CursorPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Text("a little room to move.").font(KinesisType.title).tracking(-1.2)
+        VStack(alignment: .leading, spacing: WorkspaceSize.sectionGap) {
+            PageHeader("a little room to move.")
             OpenRow(title: "air cursor", detail: "experimental") {
                 Toggle("Air cursor", isOn: Binding(get: { model.airCursorEnabled }, set: { model.setAirCursorEnabled($0) }))
                     .toggleStyle(KinesisToggleStyle())
                     .disabled(!model.airCursorEnabled && !model.canUseAirCursor)
             }
             if let status {
-                Text(status).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+                Text(LocalizedStringKey(status)).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
             }
             ArmMirror(model: model)
 
@@ -136,7 +136,7 @@ private struct Lever<Control: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(title).font(KinesisType.body)
+                Text(LocalizedStringKey(title)).font(KinesisType.body)
                 if changed {
                     Button("reset", action: reset).buttonStyle(.plain)
                         .font(KinesisType.caption).foregroundStyle(KinesisStyle.accent)
@@ -146,9 +146,9 @@ private struct Lever<Control: View>: View {
             }
             control
             HStack {
-                Text(slower)
+                Text(LocalizedStringKey(slower))
                 Spacer()
-                Text(faster)
+                Text(LocalizedStringKey(faster))
             }
             .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
         }
@@ -203,7 +203,7 @@ private struct TryItRow: View {
                     let isDone = done.contains(skill)
                     HStack(spacing: 5) {
                         if isDone { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).accessibilityHidden(true) }
-                        Text(word)
+                        Text(LocalizedStringKey(word))
                     }
                     .font(KinesisType.caption)
                     .padding(.horizontal, 12).padding(.vertical, 6)

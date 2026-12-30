@@ -56,16 +56,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct KinesisApp: App {
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.korean
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     var body: some Scene {
         Window("Kinesis", id: "main") {
-            MainView(model: delegate.model)
+            MainView(model: delegate.model).environment(\.locale, language.locale)
         }
-        .defaultSize(width: 980, height: 730)
+        .defaultSize(width: WorkspaceSize.standard.width, height: WorkspaceSize.standard.height)
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
         MenuBarExtra {
-            BandMenu(model: delegate.model)
+            BandMenu(model: delegate.model).environment(\.locale, language.locale)
         } label: {
             MenuBarLabel(model: delegate.model)
         }
@@ -100,9 +101,9 @@ private struct BandMenu: View {
     @ObservedObject var model: BandModel
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Text("\(model.bandName.lowercased()) · \(model.phase.lowercased())")
+        Text("\(model.bandName.lowercased()) · \(Text(LocalizedStringKey(model.phase.lowercased())))")
         if let battery = model.battery {
-            Text(model.chargeState.isCharging ? "battery \(battery)% · charging" : "battery \(battery)%")
+            if model.chargeState.isCharging { Text("battery \(battery)% · charging") } else { Text("battery \(battery)%") }
         }
         Divider()
         // The same next step the band's column offers, so the menu never disagrees with the window.
@@ -110,11 +111,11 @@ private struct BandMenu: View {
         case .pair:
             Button("pair band…") { open() }
         case .pairing, .connecting, .disconnecting:
-            Button(model.nextAction.title) {}.disabled(true)
+            Button(LocalizedStringKey(model.nextAction.title)) {}.disabled(true)
         case .connect:
             Button("connect") { model.connect() }
         case .enableControls, .pauseControls:
-            Button(model.nextAction.title) { model.toggleControls() }.disabled(model.showingSetup)
+            Button(LocalizedStringKey(model.nextAction.title)) { model.toggleControls() }.disabled(model.showingSetup)
         }
         if model.live || model.wantsConnection {
             Button("disconnect") { model.disconnect() }

@@ -3,6 +3,18 @@ import Foundation
 import OSLog
 import Security
 
+public enum ActiveModeStatus: Sendable, Equatable {
+    case waiting, confirmed, acknowledged, rejected, unanswered
+}
+
+/// EndLinkSetup omitted its status. This is not an acknowledgement or a trust rejection.
+public struct BandLinkUnavailable: LocalizedError {
+    public init() {}
+    public var errorDescription: String? {
+        "The band didn’t confirm the connection. If another device is using the band, disconnect it and try again."
+    }
+}
+
 /// The observed band handshake and input subscription. It never exports session keys.
 public final class BandSession {
     private let privateKey: P256.KeyAgreement.PrivateKey
@@ -17,6 +29,9 @@ public final class BandSession {
     private var transmitter: AirShieldCipher?
     private var receiver: AirShieldReceiver?
     private var datax = DataXReceiver()
+    /// The AirShield scheme in use: 3 on older firmware, 26 on newer.
+    private var scheme: UInt64 = 3
+    private var offeredParameters: UInt64?
     private var channelTypes: [UInt16: UInt32] = [:]
     private var dial = PinchDial()
     private var emittedEngagement = false
@@ -65,10 +80,62 @@ public final class BandSession {
     private var setupStage = SetupStage.link
     private var enrollment: BandEnrollmentIdentity?
     private let ceremony: OwnershipCeremony?
+    public var enrolledTrustAccepted: Bool { enrollment != nil && appTrusted && bandTrusted }
     private var appTrusted = false
     private var bandTrusted = false
     private var endLinkSent = false
     private var configurationID: UInt64 = 0
+    // Keep this independent of the hand read/write request sequence.
+    private let activeModeID: UInt64 = 1 << 20
+    public private(set) var firmwareDevice: FirmwareDevice?
+    private var otaID: UInt64 = 1 << 22
+    private var otaDeadline: Double?
+
+    private var recovery: TransferRecovery?
+    private var installer: FirmwareInstall?
+    private var powerUntil: Double = -.infinity
+    private var commitIssued = false
+
+    public func beginUpdate(_ action: InstallAction, expected: FirmwareStatus, package: VerifiedUpdate,
+                            wrapped: Data?, at time: Double) throws -> Data {
+        guard enrollment != nil, firmwareDevice?.software == "770435744", !modelCaptureActive,
+              !rawEMG, rawRequest == nil, time < powerUntil else { throw BandProtocolError("Check power and connection") }
+        let job = try FirmwareInstall(expected: expected, action: action, firmware: package.firmware.data,
+                                      model: package.model.data, wrapped: wrapped)
+        let query = try queryFirmwareStatus(at: time)
+        installer = job
+        return query
+    }
+
+    public func verifyFiles(status: FirmwareStatus, modelOnly: Bool, at time: Double) throws -> Data {
+        guard enrollment != nil, firmwareDevice?.software == "770435744", status.canVerifyPair,
+              recovery == nil, !modelCaptureActive else { throw BandProtocolError("Verification unavailable") }
+        let query = try queryFirmwareStatus(at: time)
+        recovery = TransferRecovery(verifyOnly: status, modelOnly: modelOnly)
+        return query
+    }
+
+    public func recoverTransfer(status: FirmwareStatus, file: RecoveryFile?, at time: Double) throws -> Data {
+        guard enrollment != nil, firmwareDevice != nil, recovery == nil, !modelCaptureActive, !commitIssued,
+              file == nil ? status.canCancel : status.canResume else { throw BandProtocolError("Recovery unavailable") }
+        let query = try queryFirmwareStatus(at: time)
+        recovery = TransferRecovery(previous: status, item: file?.item, bytes: file?.data ?? Data())
+        return query
+    }
+
+    /// A read-only status query never starts a transfer.
+    public func queryFirmwareStatus(at time: Double) throws -> Data {
+        guard streamsEnabled, !stopping, handRequest == nil, otaDeadline == nil, installer == nil, !commitIssued else {
+            throw BandProtocolError("Wait for band setup")
+        }
+        otaID += 1
+        let payload = BandWire.field(1, otaID) + BandWire.field(7, BandWire.field(1, Data()))
+        let bytes = try encrypt(BandWire.frame(channel: configurationChannel, words: [], payload: payload))
+        otaDeadline = time + 5
+        return bytes
+    }
+
+    private var activeModeDeadline: Double?
     private struct HandRequest {
         let id: UInt64
         let hand: BandHand?
@@ -81,18 +148,22 @@ public final class BandSession {
     private var startupFrames = 0
     private let modelCapture = BandModelCapture()
     private var modelControlOpened = false
+    private var nativeHandwriting: Bool {
+        firmwareDevice?.software == "1107599527" && firmwareDevice?.handwriting == true
+    }
     public var modelCaptureActive: Bool { modelCapture.status.active }
 
     public func setModelCaptureEnabled(_ enabled: Bool, at time: Double) throws {
+        guard installer == nil, !commitIssued else { throw BandProtocolError("Update in progress") }
         if enabled {
             guard streamsEnabled, !stopping else { throw BandProtocolError("Connect the band before recording its model") }
-            try modelCapture.start(at: time)
+            try modelCapture.start(at: time, native: nativeHandwriting)
         } else { modelCapture.restore(at: time) }
     }
 
     public func recoverNormalModelMode(at time: Double) throws {
         guard streamsEnabled, !stopping else { throw BandProtocolError("Connect the band before restoring its model") }
-        try modelCapture.recoverNormalMode(at: time)
+        try modelCapture.recoverNormalMode(at: time, native: nativeHandwriting)
     }
 
     public func flushModelCapture(at time: Double) throws -> (outgoing: Data, events: [BandEvent]) {
@@ -100,7 +171,7 @@ public final class BandSession {
         if !stopping, rawRequest == nil, motionRequest == nil, let request = modelCapture.next(at: time) {
             let opened: Bool
             switch request.channel {
-            case streamChannel: opened = true
+            case streamChannel, configurationChannel: opened = true
             case configServiceChannel: opened = configServiceOpened; configServiceOpened = true
             default: opened = modelControlOpened; modelControlOpened = true
             }
@@ -158,17 +229,33 @@ public final class BandSession {
             let peer = try P256.KeyAgreement.PublicKey(x963Representation: Data([4]) + point)
             switch kind {
             case 0x02000001:
-                guard peerKey == nil, try fields.integer(3) == 0, try fields.integer(4) == 3 else {
-                    throw BandProtocolError("Unsupported band encryption parameters")
+                // `parameters` is a bitmask of the band's schemes. Older firmware offers exactly 3;
+                // newer offers 27. Select the existing 26 transport for that capability set.
+                let parameters = try fields.integer(4)
+                let newer = parameters & 24 != 0
+                guard peerKey == nil, try fields.integer(3) == 0, newer || parameters & 3 == 3 else {
+                    throw BandProtocolError("Unsupported band encryption parameters (\(parameters))")
                 }
+                offeredParameters = parameters
+                scheme = newer ? 26 : 3
                 peerKey = point
                 peerChallenge = try fields.bytes(2, count: 16)
                 outgoing.append(try BandWire.frame(channel: 1, words: [0x02000002], payload:
                     BandWire.field(1, publicKey) + BandWire.field(2, seed) + BandWire.field(3, iv)
-                    + BandWire.field(4, UInt64(base)) + BandWire.field(5, 3)))
+                    + BandWire.field(4, UInt64(base)) + BandWire.field(5, scheme)))
             case 0x02000002:
-                guard point == peerKey, let peerChallenge, try fields.integer(5) == 3 else {
-                    throw BandProtocolError("Unexpected band encryption response")
+                guard let peerKey, let peerChallenge else {
+                    throw BandProtocolError("Band setup response arrived before the setup request")
+                }
+                guard point == peerKey else {
+                    throw BandProtocolError("Band setup peer key changed during negotiation")
+                }
+                let reportedScheme = try fields.requiredInteger(5)
+                // 1107599527 may repeat the complete offer in the response. Keep the
+                // negotiated transport fixed. Never fall back to a different cipher.
+                let repeatedOffer = scheme == 26 && offeredParameters == 27 && reportedScheme == 27
+                guard reportedScheme == scheme || repeatedOffer else {
+                    throw BandProtocolError("Band setup scheme mismatch (expected \(scheme), received \(reportedScheme))")
                 }
                 let secret = try privateKey.sharedSecretFromKeyAgreement(with: peer).withUnsafeBytes { Data($0) }
                 let peerSeed = try fields.bytes(2, count: 32)
@@ -176,8 +263,9 @@ public final class BandSession {
                 let peerIV = try fields.bytes(3, count: 16)
                 let peerBase = try fields.integer(4)
                 guard let peerCounter = UInt32(exactly: peerBase) else { throw BandProtocolError("Invalid band packet counter") }
-                transmitter = AirShieldCipher(keys: try AirShieldKeys(secret: secret, challenge: peerChallenge, seed: seed), iv: iv, counter: base)
-                receiver = AirShieldReceiver(cipher: AirShieldCipher(keys: try AirShieldKeys(secret: secret, challenge: challenge, seed: peerSeed), iv: peerIV, counter: peerCounter))
+                transmitter = AirShieldCipher(keys: try AirShieldKeys(secret: secret, challenge: peerChallenge, seed: seed, scheme: scheme), iv: iv, counter: base)
+                receiver = AirShieldReceiver(cipher: AirShieldCipher(keys: try AirShieldKeys(secret: secret, challenge: challenge, seed: peerSeed, scheme: scheme), iv: peerIV, counter: peerCounter))
+                if scheme != 3 { datax.alwaysPadded = true }
                 if let ceremony {
                     // Enrollment startup runs the ownership ceremony instead of
                     // the identity queries; it rejoins the enrolled flow at trust.
@@ -225,6 +313,31 @@ public final class BandSession {
             if motionAfterRestart != nil, pending.wanted == .none { motionAfterRestart = nil; wantedMotion = nil }
             events.append(BandEvent(.motionStreams(motion, confirmedAfter: time - pending.sentAt, accepted: false), at: time))
         }
+        if let deadline = otaDeadline, time >= deadline, !stopping {
+            otaDeadline = nil
+            if let job = installer {
+                if var d = job.details {
+                    d.timeout = true
+                    events.append(BandEvent(.recoveryDetails(d), at: time))
+                }
+                events.append(BandEvent(.otaReport(job.report + [job.phase + " TIMEOUT"], job.checks), at: time))
+                installer = nil
+                events.append(BandEvent(.recovery(commitIssued ? .unconfirmed : .stopped), at: time))
+            }
+            if let job = recovery {
+                if var details = job.details {
+                    details.timeout = true
+                    events.append(BandEvent(.recoveryDetails(details), at: time))
+                }
+                recovery = nil
+                events.append(BandEvent(.recovery(.stopped), at: time))
+            }
+            events.append(BandEvent(.firmwareStatus(nil), at: time))
+        }
+        if let deadline = activeModeDeadline, time >= deadline, !stopping {
+            activeModeDeadline = nil
+            events.append(BandEvent(.activeMode(.unanswered), at: time))
+        }
         if let handRequest, time >= handRequest.deadline, !stopping {
             self.handRequest = nil
             hand = nil
@@ -243,6 +356,7 @@ public final class BandSession {
 
     /// Update the existing input subscription. Gestures stay on, and motion stays as it is.
     public func setRawEMGEnabled(_ enabled: Bool, at time: Double) throws -> Data {
+        guard installer == nil, !commitIssued else { throw BandProtocolError("Update in progress") }
         guard !stopping else { throw BandProtocolError("Wait for the band to reconnect before changing readings.") }
         guard rawRequest == nil else { throw BandProtocolError("Wait for the current EMG change to finish.") }
         rawEMG = enabled
@@ -270,7 +384,7 @@ public final class BandSession {
     private func streamControl(_ motion: MotionStreams, raw: Bool?) -> Data {
         (raw.map { BandWire.field(2, $0 ? 1 : 0) } ?? Data())
             + BandWire.field(3, 1) + BandWire.field(6, motion.gyro ? 1 : 0) + BandWire.field(8, motion.orientation ? 1 : 0)
-            + (modelCapture.streamTouched ? [4, 22, 23].reduce(into: Data()) {
+            + (modelCapture.streamTouched ? modelCapture.streamFields.reduce(into: Data()) {
                 $0 += BandWire.field($1, modelCapture.streamWanted ? 1 : 0)
             } : Data())
     }
@@ -309,6 +423,7 @@ public final class BandSession {
     }
 
     public func setHandedness(_ hand: BandHand, at time: Double) throws -> Data {
+        guard installer == nil, !commitIssued else { throw BandProtocolError("Update in progress") }
         guard streamsEnabled, !stopping, self.hand != nil, handRequest == nil else {
             throw BandProtocolError("Wait for the band to report its hand before changing it.")
         }
@@ -382,6 +497,9 @@ public final class BandSession {
     public func stop() throws -> Data {
         guard !stopping else { return Data() }
         stopping = true
+        installer = nil
+        recovery = nil
+        otaDeadline = nil
         handRequest = nil
         rawRequest = nil
         batteryRequest = nil
@@ -470,20 +588,27 @@ public final class BandSession {
 
     /// Handle the enrolled identity exchange until both directions trust each
     /// other, then rejoin the shared EndLinkSetup flow.
-    private func receiveIdentity(_ frame: DataXFrame, outgoing: inout Data) throws -> [BandEvent] {
-        guard let kind = frame.words.last else { return [] }
+    ///
+    /// `kind` is the channel's type, not only this frame's own header: newer firmware sends
+    /// its proof on the identity channel it already opened, so that frame carries no type
+    /// words (seen on hardware, 2026-11-15: an 82-byte wordless frame on 0x8002).
+    private func receiveIdentity(_ frame: DataXFrame, rawChannel: UInt16, kind: UInt32, outgoing: inout Data) throws -> [BandEvent] {
         if kind & 0xff000000 == 0x03000000, frame.channel == 2 {
             guard kind == 0x03001000 else {
                 if kind == 0x03001043 {
                     throw BandIdentityMismatchError(
-                        "band enrolled to a different key. forget the stored band identity to reconnect without it.")
+                        "band enrolled to a different key. keep the saved identity and check pairing protection.")
                 }
                 throw BandIdentityMismatchError(
                     "the band rejected the stored identity (\(String(kind, radix: 16))). try reconnecting.")
             }
             appTrusted = true
         } else if kind == 0x02001001, frame.channel & 0x8000 != 0 {
-            guard !bandTrusted else { throw BandProtocolError("The band sent a duplicate identity proof") }
+            guard !bandTrusted else {
+                // A later wordless frame on the same channel is not necessarily a proof.
+                if frame.words.isEmpty { return [] }
+                throw BandProtocolError("The band sent a duplicate identity proof")
+            }
             let fields = try ProtoFields(frame.payload)
             guard let peerKey, let peerSeed else { throw BandProtocolError("Band encryption is not ready") }
             let signature = try fields.bytes(2, count: 64)
@@ -495,9 +620,10 @@ public final class BandSession {
                 }
             }
             bandTrusted = true
-            outgoing.append(try encrypt(BandWire.frame(channel: frame.channel & 0x7fff, words: [0x03001000])))
+            outgoing.append(try encrypt(BandWire.frame(channel: rawChannel & 0x7fff, words: [0x03001000])))
         } else if kind == 0x02001000, frame.channel == 0x8001, endLinkSent {
             let fields = try ProtoFields(frame.payload)
+            guard fields.contains(1) else { throw BandLinkUnavailable() }
             guard try fields.requiredInteger(1) == 1, try fields.bytes(2).count == 16 else {
                 throw BandProtocolError("Unexpected band link setup response")
             }
@@ -522,7 +648,7 @@ public final class BandSession {
         case true?: control = streamControl(motion, raw: nil)
         case false?:
             // Stopping turns every stream off, whichever were on.
-            control = ((rawRequested ? [2] : []) + Self.allStreamFields + (modelCapture.streamTouched ? [4, 22, 23] : [])).reduce(into: Data()) { $0 += BandWire.field($1, 0) }
+            control = ((rawRequested ? [2] : []) + Self.allStreamFields + (modelCapture.streamTouched ? modelCapture.streamFields : [])).reduce(into: Data()) { $0 += BandWire.field($1, 0) }
         case nil: control = Data()
         }
         return try encrypt(BandWire.frame(channel: streamChannel, words: id == 2 ? [0x8100ce56, 0x02000314] : [],
@@ -537,7 +663,10 @@ public final class BandSession {
         return [BandEvent(.dialState(dial.engaged), at: time)]
     }
 
-    private func input(_ frame: DataXFrame, at time: Double, outgoing: inout Data) throws -> [BandEvent] {
+    private func input(_ received: DataXFrame, at time: Double, outgoing: inout Data) throws -> [BandEvent] {
+        // Newer firmware sets extra bits (0x1c00, different per connection) on channels it
+        // answers or opens: 0x9c01 for 0x8001. Frames are routed on the flag and the low byte.
+        let frame = scheme == 3 ? received : DataXFrame(channel: received.channel & 0x80ff, words: received.words, payload: received.payload)
         if let kind = frame.words.last {
             guard channelTypes.count < 1024 || channelTypes[frame.channel] != nil else {
                 throw BandProtocolError("Too many band input channels")
@@ -547,6 +676,9 @@ public final class BandSession {
         guard let kind = channelTypes[frame.channel] else { return [] }
         if kind == 0x02000315, modelCapture.receive(channel: frame.channel, payload: frame.payload, at: time) {
             return modelCapture.drainEvents()
+        }
+        if modelCapture.status.phase == .preparing {
+            modelCapture.noteInput(kind: kind, payload: frame.payload)
         }
         if kind == 0x0200020c, setupStage == .input, !stopping, modelCapture.status.active {
             // A malformed frame is skipped: failing the connection here would leave the band
@@ -566,10 +698,11 @@ public final class BandSession {
             return try receiveCeremony(frame, at: time, outgoing: &outgoing)
         }
         if enrollment != nil, setupStage == .identity, !stopping {
-            return try receiveIdentity(frame, outgoing: &outgoing)
+            return try receiveIdentity(frame, rawChannel: received.channel, kind: kind, outgoing: &outgoing)
         }
         if kind == 0x02001000, frame.channel == 0x8001, setupStage == .link, !stopping {
             let fields = try ProtoFields(frame.payload)
+            guard fields.contains(1) else { throw BandLinkUnavailable() }
             guard try fields.requiredInteger(1) == 1 else {
                 throw BandProtocolError("The band couldn't finish setting up the connection. Try reconnecting.")
             }
@@ -589,7 +722,11 @@ public final class BandSession {
                 guard let fields = try? ProtoFields(frame.payload),
                       (try? fields.requiredInteger(1)) == request.id else { return [] }
                 batteryRequest = nil
-                return [BandEvent(.batteryStatus(try? BandBatteryStatus(response: frame.payload)), at: time)]
+                let status = try? BandBatteryStatus(response: frame.payload)
+                if let status, status.level >= 50, status.charging == true || status.level == 100 {
+                    powerUntil = time + 15
+                } else { powerUntil = -.infinity }
+                return [BandEvent(.batteryStatus(status), at: time)]
             }
             return []
         }
@@ -619,16 +756,108 @@ public final class BandSession {
             guard try fields.requiredInteger(2) == 1 else {
                 throw BandProtocolError("The band rejected gesture setup. Try reconnecting.")
             }
+            firmwareDevice = FirmwareDevice.find(fields)
             setupStage = .input
             outgoing.append(try streamRequest(id: 2, enabled: nil))
             outgoing.append(try streamRequest(id: 3, enabled: true))
             outgoing.append(try requestHand(nil, reading: true, at: time))
+            // The hand query opened the configuration channel. As in Kinesis V2,
+            // ask for ACTIVE once per session, without blocking stream startup.
+            let config = BandWire.field(6, 2)
+            let request = BandWire.field(1, activeModeID) + BandWire.field(5, config)
+            outgoing.append(try encrypt(BandWire.frame(channel: configurationChannel, words: [], payload: request)))
+            activeModeDeadline = time + 5
             return []
         }
         guard setupStage == .input else { return [] }
         if kind == 0x02000315, frame.channel & 0x7fff == configurationChannel & 0x7fff {
             guard !stopping else { return [] }
-            return try receiveHand(ProtoFields(frame.payload), at: time, outgoing: &outgoing)
+            let fields = try ProtoFields(frame.payload)
+            if try fields.integer(1) == otaID {
+                guard let deadline = otaDeadline else { return [] }
+                otaDeadline = nil
+                if var job = installer {
+                    installer = nil
+                    let phase = job.phase
+                    let previousCount = job.report.count
+                    let priorDetails = job.details
+                    func resumeDetails(_ value: RecoveryDetails?) -> [BandEvent] {
+                        guard var value else { return [] }
+                        value.timeout = time >= deadline
+                        return [BandEvent(.recoveryDetails(value), at: time)]
+                    }
+                    do {
+                        guard time < deadline, commitIssued || time < powerUntil else { throw BandProtocolError("Power or reply timeout") }
+                        if let command = try job.next(fields) {
+                            otaID += 1
+                            let body = BandWire.field(1, otaID) + command
+                            let frame = try BandWire.frame(channel: configurationChannel, words: [], payload: body)
+                            outgoing.append(try encrypt(frame))
+                            commitIssued = job.commitSent
+                            otaDeadline = time + 30
+                            installer = job
+                            var events = [BandEvent(.recovery(job.progress), at: time)]
+                            if priorDetails != job.details { events += resumeDetails(job.details) }
+                            if previousCount != job.report.count || priorDetails?.verifyCode != job.details?.verifyCode {
+                                events.append(BandEvent(.otaReport(job.report, job.checks), at: time))
+                            }
+                            return events
+                        }
+                        let summary = BandEvent(.otaReport(job.report, job.checks), at: time)
+                        if commitIssued { return [summary, BandEvent(.recovery(.restarting), at: time)] }
+                        return resumeDetails(job.details) + [summary, BandEvent(.recovery(job.progress), at: time),
+                                BandEvent(.firmwareStatus(try FirmwareStatus(response: fields)), at: time)]
+                    } catch {
+                        let reason = time >= deadline ? "TIMEOUT" : (!commitIssued && time >= powerUntil ? "POWER" : "STOP")
+                        return resumeDetails(job.details) + [BandEvent(.otaReport(job.report + [phase + " " + reason], job.checks), at: time),
+                                BandEvent(.recovery(commitIssued ? .unconfirmed : .stopped), at: time),
+                                BandEvent(.firmwareStatus(nil), at: time)]
+                    }
+                }
+                if var job = recovery {
+                    recovery = nil
+                    let last = job.details
+                    func diagnostics(_ current: RecoveryDetails?) -> [BandEvent] {
+                        guard var current else { return [] }
+                        current.timeout = time >= deadline
+                        return [BandEvent(.recoveryDetails(current), at: time)]
+                    }
+                    do {
+                        guard time < deadline else { throw BandProtocolError("Expired") }
+                        if let command = try job.next(fields) {
+                            otaID += 1
+                            let body = BandWire.field(1, otaID) + command
+                            outgoing.append(try encrypt(BandWire.frame(channel: configurationChannel, words: [], payload: body)))
+                            otaDeadline = time + 30
+                            recovery = job
+                            var events = [BandEvent(.recovery(job.progress), at: time)]
+                            if job.details != last { events += diagnostics(job.details) }
+                            if !job.checks.isEmpty { events.append(BandEvent(.otaReport([], job.checks), at: time)) }
+                            return events
+                        }
+                        return diagnostics(job.details) + [BandEvent(.recovery(job.progress), at: time),
+                                BandEvent(.firmwareStatus(try FirmwareStatus(response: fields)), at: time)]
+                    } catch {
+                        return diagnostics(job.details) + [BandEvent(.otaReport([], job.checks), at: time),
+                                BandEvent(.recovery(.stopped), at: time), BandEvent(.firmwareStatus(nil), at: time)]
+                    }
+                }
+                let ok = time < deadline && (try? fields.requiredInteger(2)) == 1
+                let result = ok ? try? FirmwareStatus(response: fields) : nil
+                return [BandEvent(.firmwareStatus(result), at: time)]
+            }
+            if try fields.integer(1) == activeModeID {
+                guard let deadline = activeModeDeadline else { return [] }
+                activeModeDeadline = nil
+                let status: ActiveModeStatus
+                if time >= deadline { status = .unanswered }
+                else if (try? fields.requiredInteger(2)) != 1 { status = .rejected }
+                else if let config = try? ProtoFields(fields.bytes(6)), let state = try? config.requiredInteger(6) {
+                    status = state == 2 ? .confirmed : .rejected
+                } else { status = .acknowledged }
+                return [BandEvent(.activeMode(status), at: time)]
+            }
+            return try receiveHand(fields, at: time, outgoing: &outgoing)
         }
         if kind == 0x02000315, let pending = rawRequest, !stopping {
             let fields = try ProtoFields(frame.payload)

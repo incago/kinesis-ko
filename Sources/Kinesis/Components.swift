@@ -4,13 +4,37 @@ import KinesisCore
 /// One type scale for the whole app. Large and light for what matters, small
 /// and grey for what supports it.
 enum KinesisType {
-    static let title = Font.system(size: 32, weight: .light)
+    static let title = Font.system(size: 26, weight: .semibold)
     static let headline = Font.system(size: 21, weight: .regular)
     static let lead = Font.system(size: 15, weight: .regular)
     static let body = Font.system(size: 13, weight: .regular)
     static let label = Font.system(size: 13, weight: .medium)
     static let caption = Font.system(size: 12, weight: .regular)
     static let micro = Font.system(size: 11, weight: .medium)
+}
+
+struct PageHeader<Trailing: View>: View {
+    let title: LocalizedStringKey
+    let trailing: Trailing
+
+    init(_ title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.trailing = trailing()
+    }
+
+    init(_ title: LocalizedStringKey) where Trailing == EmptyView {
+        self.init(title) { EmptyView() }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title).font(KinesisType.title).tracking(-0.7)
+                .lineLimit(1).minimumScaleFactor(0.9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            trailing.fixedSize()
+        }.frame(height: WorkspaceSize.headerHeight)
+    }
 }
 
 /// Every motion in the app is one of these. Nothing bounces, and nothing moves without a cause.
@@ -126,7 +150,7 @@ struct PillTray<Value: Hashable>: View {
                     guard !chosen else { return }
                     withAnimation(reduceMotion ? nil : KinesisMotion.select) { select(option.value) }
                 } label: {
-                    Text(option.title).font(KinesisType.label)
+                    Text(LocalizedStringKey(option.title)).font(KinesisType.label)
                         .foregroundStyle(chosen ? KinesisStyle.ink : KinesisStyle.secondary)
                         .padding(.horizontal, 17).padding(.vertical, 7)
                         .background {
@@ -163,13 +187,13 @@ struct PillMenu<Value: Hashable>: View {
                 Button {
                     select(option.value)
                 } label: {
-                    if option.value == selection { Label(option.title, systemImage: "checkmark") }
-                    else { Text(option.title) }
+                    if option.value == selection { Label(LocalizedStringKey(option.title), systemImage: "checkmark") }
+                    else { Text(LocalizedStringKey(option.title)) }
                 }
             }
         } label: {
             HStack(spacing: 10) {
-                Text(options.first { $0.value == selection }?.title ?? "")
+                Text(LocalizedStringKey(options.first { $0.value == selection }?.title ?? ""))
                     .font(KinesisType.label).lineLimit(1)
                 Rectangle().fill(KinesisStyle.line).frame(width: 0.75, height: 13)
                 Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
@@ -263,39 +287,43 @@ struct PillSlider: View {
     }
 }
 
-/// Text tabs with one indicator that slides under the live tab.
-struct TextTabs<Value: Hashable>: View {
-    let options: [Choice<Value>]
-    @Binding var selection: Value
-    @Namespace private var tabs
-    @State private var hovered: Value?
+/// Keep the device and the current destination visible as the detail page scrolls.
+struct PageNavigation: View {
+    @Binding var page: AppPage
+    let developer: Bool
+    @Namespace private var selection
+    @State private var hovered: AppPage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 26) {
-            ForEach(options) { option in
-                let chosen = option.value == selection
+        VStack(spacing: 3) {
+            ForEach(AppPage.allCases.filter { developer || !$0.developer }) { item in
+                let chosen = item == page
                 Button {
-                    withAnimation(reduceMotion ? nil : KinesisMotion.select) { selection = option.value }
+                    withAnimation(reduceMotion ? nil : KinesisMotion.select) { page = item }
                 } label: {
-                    Text(option.title).font(.system(size: 15, weight: .medium))
-                        .tracking(-0.2)
-                        .foregroundStyle(chosen || hovered == option.value ? KinesisStyle.ink : KinesisStyle.secondary)
-                        .opacity(chosen || hovered != option.value ? 1 : 0.8)
-                        .padding(.vertical, 9)
-                        .overlay(alignment: .bottom) {
-                            if chosen {
-                                Capsule().fill(KinesisStyle.ink).frame(height: 1.5)
-                                    .matchedGeometryEffect(id: "tab", in: tabs)
-                            }
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol).font(.system(size: 14, weight: .medium))
+                            .frame(width: 22).foregroundStyle(chosen ? KinesisStyle.accent : KinesisStyle.secondary)
+                        Text(LocalizedStringKey(item.rawValue)).font(.system(size: 14, weight: chosen ? .semibold : .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(chosen ? KinesisStyle.accent : KinesisStyle.ink)
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .background {
+                        if chosen {
+                            RoundedRectangle(cornerRadius: 9).fill(KinesisStyle.accent.opacity(0.13))
+                                .matchedGeometryEffect(id: "page", in: selection)
+                        } else if hovered == item {
+                            RoundedRectangle(cornerRadius: 9).fill(KinesisStyle.tray)
                         }
-                        .contentShape(Rectangle())
+                    }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .onHover { inside in hovered = inside ? option.value : (hovered == option.value ? nil : hovered) }
+                    .onHover { inside in hovered = inside ? item : (hovered == item ? nil : hovered) }
                     .accessibilityAddTraits(chosen ? .isSelected : [])
             }
-        }.animation(reduceMotion ? nil : KinesisMotion.settle, value: hovered)
-            .accessibilityElement(children: .contain).accessibilityLabel("Pages")
+        }
+        .accessibilityElement(children: .contain).accessibilityLabel("Pages")
     }
 }
 
@@ -318,7 +346,7 @@ struct Readout: View {
                         .foregroundStyle(KinesisStyle.green).transition(.opacity)
                 }
             }.foregroundStyle(KinesisStyle.ink.opacity(0.92))
-            Text(label).font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary.opacity(0.85))
+            Text(LocalizedStringKey(label)).font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary.opacity(0.85))
         }.accessibilityElement(children: .combine)
     }
 }
@@ -367,7 +395,7 @@ struct Flash<Content: View>: View {
 struct SectionLabel: View {
     let text: String
     var body: some View {
-        Text(text).font(KinesisType.micro).tracking(0.3).foregroundStyle(KinesisStyle.secondary)
+        Text(LocalizedStringKey(text)).font(KinesisType.micro).tracking(0.3).foregroundStyle(KinesisStyle.secondary)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -393,10 +421,10 @@ struct OpenRow<Control: View>: View {
                     .overlay(Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(KinesisStyle.accent).opacity(glow))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 15)).foregroundStyle(KinesisStyle.ink)
-                    .overlay(alignment: .leading) { Text(title).font(.system(size: 15)).foregroundStyle(KinesisStyle.accent).opacity(glow) }
+                Text(LocalizedStringKey(title)).font(.system(size: 15)).foregroundStyle(KinesisStyle.ink)
+                    .overlay(alignment: .leading) { Text(LocalizedStringKey(title)).font(.system(size: 15)).foregroundStyle(KinesisStyle.accent).opacity(glow) }
                 if let detail {
-                    Text(detail).font(.system(size: 12.5)).foregroundStyle(KinesisStyle.secondary)
+                    Text(LocalizedStringKey(detail)).font(.system(size: 12.5)).foregroundStyle(KinesisStyle.secondary)
                         .fixedSize(horizontal: false, vertical: true).contentTransition(.opacity)
                 }
             }

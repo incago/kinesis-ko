@@ -2,7 +2,7 @@
 
 ## run it
 
-[download the dmg](https://github.com/callbacked/kinesis/releases/latest) and drag kinesis into applications. needs macos 14+ and bluetooth.
+[Download the macOS ZIP](https://github.com/incago/kinesis-ko/releases/latest). See the [installation and privacy notes](../README.en.md) before opening the app. The public build is ad hoc signed and has no Apple notarization.
 
 to build from source, install xcode with a swift 6 toolchain:
 
@@ -17,7 +17,7 @@ the script uses your apple development signing identity if exactly one is availa
 
 ## connect
 
-1. [factory reset](https://www.meta.com/help/ai-glasses/1481163499576351/) your band first (hold its button for about 16 seconds), so it starts fresh.
+1. Try **Connect** first if this Mac was previously enrolled. For a new enrollment, make sure you understand that another device may lose access.
 2. put your band in pairing mode (hold its button for 3 seconds until it flashes) and click **pair band**. kinesis finds it, signs you in with meta once, and claims it for this mac. it remembers the band afterward.
 3. allow bluetooth when macos asks, and accept the bluetooth pairing request. grant kinesis accessibility access to send shortcuts.
 4. click **enable controls** and try a gesture.
@@ -26,7 +26,7 @@ closing the window keeps the connection in the menu bar. pause controls there wh
 
 the meta sign-in happens once, on meta's own page. the band only trusts an owner that meta has enrolled, so kinesis needs your account to claim it. the session token lives in your keychain. [enrollment notes](enrollment.md) cover the details.
 
-**forget this band** under **band** clears the band, its key, and your meta sign-in from this mac. a [factory reset](https://www.meta.com/help/ai-glasses/1481163499576351/) on the band is a good idea too, so setup goes smoothly next time: hold its button for about 16 seconds. forget the band under system settings › bluetooth as well. an old entry there can cause pairing issues later. kinesis reminds you of both.
+**Forget this band** removes local enrollment keys, local backups and the saved Meta session. Do not use it for routine reconnection.
 
 turn on **start automatically** under **band** to reconnect and enable controls when kinesis opens. it waits for a live connection and accessibility access. pausing or opening quick setup keeps controls paused for the rest of that run, until you enable them again.
 
@@ -36,9 +36,9 @@ choose your hand during setup or under **band**. kinesis reads the band's curren
 
 **overview** shows your gestures, **gestures** holds the assignments, and **band** has the connection details. the appearance menu switches between light, dark, and your system setting.
 
-turn on **developer mode** at the bottom of **band** to unlock **readings**. it shows raw sEMG readings across eight channels and lets you record the stream. readings can be toggled on an existing connection. after a disconnection, turn them on again to resume. the battery readout also shows charging status when the band reports it.
+Turn on **Developer mode** under **Band** to reach Readings, Cursor and Write. Sensor recording tools are limited to development builds. See the [Hangul walkthrough](hangul.md).
 
-the column on the left keeps a running count of recognized swipes and taps, saved on this mac across launches. duplicate packets and individual dial ticks aren't added to the count.
+The sidebar counts gestures for the current app session. Relaunching resets this counter.
 
 ## controls
 
@@ -67,7 +67,7 @@ the app shows which command it sent. that isn't confirmation that another app ac
 
 the hand acts out what the band reports, seen from the thumb side the way meta shows these gestures. it pinches for as long as you hold a pinch, turns around the pinch while you turn the dial, and replays a swipe along the index finger. the thumb and the fingertip it meets light up. sixteen dots circle the hand, one for each electrode on the band; while you turn, the ones your wrist points at light up. with reduce motion on, the hand stays still and only lights up. it isn't live finger tracking: the poses are fixed and the band's events choose between them. the mesh comes from [webxr input profiles](https://github.com/immersive-web/webxr-input-profiles), with its mit notice bundled. `scripts/export-hand.py` exports the mesh with its skeleton: the joints, a parent for each, and four bone weights per vertex. [hand reference notes](hand-references.md) cover the research.
 
-the band uses a background-removed [meta product image published by gizmodo](https://gizmodo.com/metas-smart-glasses-now-have-a-screen-and-a-magic-wristband-2000659760); it isn't a 3d model.
+The wristband graphic is drawn with SwiftUI shapes.
 
 ```sh
 swift test -Xswiftc -warnings-as-errors

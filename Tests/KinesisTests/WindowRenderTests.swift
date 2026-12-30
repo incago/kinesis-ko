@@ -45,6 +45,40 @@ private struct AllowedControls: MacControls {
     func deleteSession() { saved = nil }
 }
 
+@Test @MainActor func workspaceHeadersShareOneHeight() {
+    let width = WorkspaceSize.minimum.width - WorkspaceSize.sidebar - 1 - 64
+    let headers = [
+        AnyView(PageHeader("just you and your band.")),
+        AnyView(PageHeader("a closer look.") { SectionLabel(text: "developer") }),
+        AnyView(PageHeader("한글 자모 필기") {
+            PillTray(options: [Choice(false, "English"), Choice(true, "한글")],
+                     selection: true, select: { _ in }, label: "Language")
+        })
+    ]
+    for header in headers {
+        let size = NSHostingView(rootView: header.frame(width: width)).fittingSize
+        #expect(size.height == WorkspaceSize.headerHeight)
+    }
+    #expect(WorkspaceSize.headerInset + WorkspaceSize.headerHeight / 2 == 23)
+}
+
+@Test @MainActor func pageSymbolsAreAvailable() {
+    for page in AppPage.allCases {
+        #expect(NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil) != nil)
+    }
+}
+
+@Test @MainActor func hangulControlsFitSmallestWindow() {
+    let lab = JamoLab()
+    let width = WorkspaceSize.minimum.width - WorkspaceSize.sidebar - 1 - 64
+    for mode in JamoLab.Mode.allCases {
+        lab.mode = mode
+        let view = NSHostingView(rootView: JamoPanel(lab: lab, ready: true, offline: false)
+            .fixedSize(horizontal: true, vertical: true))
+        #expect(view.fittingSize.width <= width)
+    }
+}
+
 /// Draws the whole window in its main states, light and dark. It runs only
 /// when KINESIS_RENDER_DIR names a directory. SceneKit and menus draw as
 /// placeholders offscreen; everything else is what the app shows.
@@ -127,7 +161,7 @@ private struct AllowedControls: MacControls {
         return result
     }
 
-    let smallest = CGSize(width: 920, height: 660)
+    let smallest = WorkspaceSize.minimum
     var edges: [(String, AnyView)] = [
         ("cursor-ready", AnyView(MainView(model: try readings(active: false), page: .cursor, scrolls: false))),
         ("readings-empty", AnyView(MainView(model: try readings(active: false), page: .readings, scrolls: false))),
@@ -137,6 +171,8 @@ private struct AllowedControls: MacControls {
         ("edge-waiting-for-macos", AnyView(MainView(model: try waitingForMacOS(), page: .band, scrolls: false))),
     ]
     edges.append(("write-ready", AnyView(MainView(model: try readings(active: false), page: .write, scrolls: false))))
+    edges.append(("wide-overview", AnyView(MainView(model: try readings(active: false), scrolls: false))))
+    edges.append(("edge-write", AnyView(MainView(model: try readings(active: false), page: .write, scrolls: false))))
     let windows: [(String, AnyView)] = [
         ("overview-live", AnyView(MainView(model: try model(paired: true, live: true), scrolls: false))),
         ("overview-turning", AnyView(MainView(model: try model(paired: true, live: true, turning: true), scrolls: false))),
@@ -165,7 +201,7 @@ private struct AllowedControls: MacControls {
         return renderer.snapshot(atTime: 0, with: CGSize(width: 1050, height: 1050), antialiasingMode: .multisampling4X)
     }
     for (name, window) in windows + edges {
-        let size = name.hasPrefix("edge") ? smallest : CGSize(width: 980, height: 730)
+        let size = name.hasPrefix("edge") ? smallest : (name.hasPrefix("wide") ? WorkspaceSize.maximum : WorkspaceSize.standard)
         for (mode, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light), ("dark", .darkAqua, .dark)] {
             var png: Data?
             let standIn = try hand(dark: scheme == .dark, teaching: name.hasPrefix("setup"), pinching: name.hasSuffix("turning"))

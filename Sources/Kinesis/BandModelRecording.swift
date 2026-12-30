@@ -81,7 +81,10 @@ import KinesisCore
 
     /// Whether a session saves its signals to the Lab folder for research. Dev builds do.
     /// Release builds only write: no files, and no raw sEMG stream.
-    let saves: Bool
+    private let savesNormally: Bool
+    var saves: Bool { savesNormally && !koreanSession }
+    let jamoLab = JamoLab()
+    private(set) var koreanSession = false
     static var savesByDefault: Bool {
         #if KINESIS_DEV
         true
@@ -97,7 +100,7 @@ import KinesisCore
     init(model: BandModel, mode: Mode = .trackpad, saves: Bool = BandModelRecording.savesByDefault,
          root: URL = BandModelRecording.labFolder,
          handwritingPlan: @escaping (HandwritingTrial.Split) -> [HandwritingTrial] = HandwritingTrial.pilot) {
-        self.model = model; self.mode = mode; self.saves = saves; self.root = root
+        self.model = model; self.mode = mode; self.savesNormally = saves; self.root = root
         self.handwritingPlan = handwritingPlan
     }
 
@@ -110,8 +113,12 @@ import KinesisCore
     var done: Bool { phase == .done }
     var ready: Bool { model.live && model.developerMode && !model.modelControlsUnavailable }
 
-    func start() {
+    func start(korean: Bool = false) {
         guard !isRunning else { return }
+        if korean && (mode != .handwriting || guidedHandwriting || model.bandHand != .right) {
+            problem = "오른손 설정을 확인해 주세요."; return
+        }
+        koreanSession = korean
         guard ready else { problem = "connect the band and turn on developer mode first."; return }
         guard model.rawRecordingURL == nil else { problem = "stop the other recording first."; return }
         // Guided tests and trackpad recordings exist to save their signals.
@@ -353,6 +360,11 @@ import KinesisCore
                 if let previous = lastInference, sample.sequence > previous + 1 { inferenceGaps += Int(sample.sequence - previous - 1) }
                 lastInference = sample.sequence
                 if mode == .handwriting, phase == .recording {
+                    if koreanSession {
+                        if model.bandHand != .right { problem = "오른손 설정이 변경됐어요."; finish(); return }
+                        jamoLab.receive(sample)
+                        return
+                    }
                     let label = decoder.consume(sample)
                     trialObservation?.receive(label: label)
                     if let label {
@@ -428,6 +440,7 @@ import KinesisCore
     func finish() {
         guard phase == .preparing || phase == .recording else { return }
         phase = .restoring
+        if koreanSession { jamoLab.cancel() }
         finishWritingTrial(interrupted: true)
         write(["event": "recording_stopped"], to: "markers.jsonl")
         task?.cancel()

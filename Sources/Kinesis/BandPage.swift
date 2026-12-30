@@ -5,18 +5,37 @@ import KinesisCore
 /// so this page holds only what you decide about it, as rows on open ground.
 struct BandPage: View {
     @ObservedObject var model: BandModel
+    @AppStorage(AppLanguage.key) private var language = AppLanguage.korean
     @State private var confirmingForget = false
     @State private var remindingToReset = false
 
+    private var activeDetail: String {
+        switch model.activeMode {
+        case .waiting: "waiting for active mode"
+        case .confirmed: "active mode confirmed by your band"
+        case .acknowledged: "request accepted · state not reported"
+        case .rejected: "active mode not confirmed"
+        case .unanswered: "no active mode response"
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Text("just you and your band.").font(KinesisType.title).tracking(-1.2).reveal(0)
-            if model.showsPairAction {
+        VStack(alignment: .leading, spacing: WorkspaceSize.sectionGap) {
+            PageHeader("just you and your band.").reveal(0)
+            if !model.selectedAddress.isEmpty { ProtectionPanel(model: model) }
+            if model.showsPairAction && !model.protectedPairing {
                 // Until the band is paired, pairing is the whole page.
                 PairBandControl(model: model).reveal(1)
             } else if !model.selectedAddress.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     SectionLabel(text: "band").padding(.bottom, 6)
+                    if model.live {
+                        OpenRow(title: "active mode", detail: activeDetail) {
+                            Image(systemName: model.activeMode == .confirmed ? "checkmark.circle.fill" : "info.circle")
+                                .foregroundStyle(model.activeMode == .confirmed ? KinesisStyle.green : KinesisStyle.secondary)
+                        }
+                    }
+                    if model.live { FirmwarePanel(model: model) }
                     OpenRow(title: "wrist", detail: model.handSettingStatus) {
                         PillTray(options: BandHand.allCases.map { Choice($0, $0.rawValue) },
                                  selection: model.pendingHand ?? model.bandHand,
@@ -27,6 +46,10 @@ struct BandPage: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 SectionLabel(text: "this Mac").padding(.bottom, 6)
+                OpenRow(title: "display language", detail: "does not change handwriting mode.") {
+                    PillTray(options: AppLanguage.allCases.map { Choice($0, $0.title) },
+                             selection: language, select: { language = $0 }, label: "display language")
+                }
                 if !model.showsPairAction && !model.selectedAddress.isEmpty {
                     OpenRow(title: "start automatically",
                             detail: "connect your band and enable controls when kinesis opens.") {
@@ -38,13 +61,13 @@ struct BandPage: View {
             if !model.selectedAddress.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     OpenRow(title: "forget this band",
-                            detail: "clears the band, its key, and your meta sign-in from this Mac.") {
+                            detail: "clears the band, its key, local backup, and your meta sign-in from this Mac.") {
                         Button("forget…") { confirmingForget = true }.buttonStyle(KinesisButtonStyle())
                     }
                 }.reveal(3)
             }
             OpenRow(title: "developer mode",
-                    detail: "unlocks readings, raw recording, and the experimental air cursor.") {
+                    detail: "shows readings, the air cursor and handwriting.") {
                 Toggle("Developer mode", isOn: $model.developerMode).toggleStyle(KinesisToggleStyle())
             }.reveal(4)
             Text("the connection stays on this Mac. no glasses or phone needed.")
@@ -58,7 +81,7 @@ struct BandPage: View {
             }
             Button("cancel", role: .cancel) {}
         } message: {
-            Text("this clears the band, its key, and your meta sign-in from this Mac.")
+            Text("this clears the band, its key, local backup, and your meta sign-in from this Mac.")
         }
         .sheet(isPresented: $remindingToReset) {
             FactoryResetReminder { remindingToReset = false }
@@ -123,11 +146,74 @@ struct FactoryResetReminder: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(number)").font(KinesisType.label).monospacedDigit().foregroundStyle(KinesisStyle.secondary)
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(KinesisType.lead)
-                Text(detail).font(KinesisType.body).foregroundStyle(KinesisStyle.secondary).lineSpacing(4)
+                Text(LocalizedStringKey(title)).font(KinesisType.lead)
+                Text(LocalizedStringKey(detail)).font(KinesisType.body).foregroundStyle(KinesisStyle.secondary).lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
                 link.padding(.top, 3)
             }
+        }
+    }
+}
+
+private struct FirmwarePanel: View {
+    @ObservedObject var model: BandModel
+    @Environment(\.locale) private var locale
+    private func tr(_ ko: String, _ en: String) -> String {
+        locale.language.languageCode?.identifier == "ko" ? ko : en
+    }
+    private var busy: Bool { model.queryingOTA || model.recoveryProgress?.busy == true || model.firmwareCheck == .checking }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(tr("밴드 펌웨어", "Band firmware")).fontWeight(.medium)
+                Spacer()
+                Button(busy ? tr("조회 중…", "Checking…") : tr("업데이트 조회", "Check for updates")) {
+                    model.checkFirmware()
+                }.buttonStyle(KinesisButtonStyle()).disabled(busy || model.modelControlsUnavailable || model.pendingHand != nil)
+            }
+            if let device = model.firmwareDevice {
+                Text(verbatim: tr("현재 버전 ", "Installed ") + device.software + " · " + device.revision)
+                    .monospacedDigit()
+            }
+            Text(tr("조회 시 밴드 일련번호와 현재 버전을 Meta에 전송합니다. 다운로드나 설치는 하지 않습니다.",
+                    "Checks send the band serial number and current version to Meta. No download or installation."))
+                .foregroundStyle(KinesisStyle.secondary)
+            if model.localStatusFailed || model.firmwareStatus != nil || model.queryingOTA || model.recoveryProgress?.busy == true || model.firmwareCheck != .idle { Text(verbatim: otaLine) }
+            if model.firmwareCheck != .idle {
+                Text(verbatim: serverLine).fontWeight(.medium)
+            }
+        }.font(KinesisType.caption).fixedSize(horizontal: false, vertical: true).padding(.vertical, 10)
+    }
+
+    private var otaLine: String {
+        if model.queryingOTA { return tr("밴드 응답 대기 중", "Waiting for band") }
+        if model.recoveryProgress?.busy == true { return tr("OTA 작업 중", "OTA operation in progress") }
+        guard let status = model.firmwareStatus else { return tr("OTA 상태 확인 실패", "OTA status unavailable") }
+        let states = [tr("사용 불가", "Unavailable"), tr("대기 중", "Idle"), tr("진행 중", "In progress"), tr("설치 대기", "Staged")]
+        let modes = [tr("정상", "Stable"), tr("시험", "Trial"), tr("복구", "Recovery")]
+        func label(_ list: [String], _ value: UInt64) -> String { value < list.count ? list[Int(value)] : "#\(value)" }
+        var rows = ["OTA " + label(states, status.state), label(modes, status.device)]
+        if status.state == 0 {
+            rows.append(label([tr("원인 미상","Unknown"), "BLE", tr("비활성화","Disabled"),
+                               tr("충전 필요","Charge required"), tr("시험 펌웨어","Trial firmware")], status.reason))
+        }
+        if let v = status.active { rows.append(tr("실행 ", "Active ") + String(v)) }
+        if let v = status.staged { rows.append(tr("준비 ", "Staged ") + String(v)) }
+        if let v = status.model { rows.append("ML " + String(v)) }
+        return rows.joined(separator: " · ")
+    }
+    private var serverLine: String {
+        switch model.firmwareCheck {
+        case .idle: ""
+        case .checking: tr("Meta 조회 중…","Checking Meta…")
+        case .unavailable: tr("밴드 버전 정보 없음","Missing band version")
+        case .noSession: tr("Meta 로그인 정보에 접근할 수 없습니다.","Meta session unavailable.")
+        case .failure(let code): tr("Meta 조회 실패 · ","Meta check failed · ") + code
+        case .offers(let versions, let partial):
+            versions.isEmpty ? tr("Meta에서 제공하는 업데이트 없음","No update offered by Meta") :
+                tr("Meta 제공 버전 · ","Offered by Meta · ") + versions.joined(separator: ", ") +
+                (partial ? tr(" (일부 조회 실패)", " (partial results)") : "")
         }
     }
 }

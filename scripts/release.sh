@@ -2,10 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift test -Xswiftc -warnings-as-errors
+swift test --no-parallel -Xswiftc -warnings-as-errors
 # A release is never a dev build.
 unset KINESIS_DEV
-./scripts/build.sh
+KINESIS_PUBLIC_BUILD=1 ./scripts/build.sh
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Packaging/Info.plist)
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf 'invalid release version: %s\n' "$version" >&2
@@ -29,7 +29,7 @@ output_dir="$stage_dir/release"
 mkdir -p "$source_dir/design" "$output_dir"
 # Copy only the source release, never the workspace or its local recordings.
 rsync -a --exclude='.DS_Store' Sources Tests Packaging scripts docs "$source_dir/"
-cp Package.swift README.md LICENSE .gitignore "$source_dir/"
+cp Package.swift README.md README.en.md LICENSE .gitignore "$source_dir/"
 cp design/kinesis-links*.svg "$source_dir/design/"
 ditto -c -k --norsrc --noextattr --keepParent "$source_dir" "$output_dir/kinesis-$version-source.zip"
 ditto -c -k --norsrc --noextattr --keepParent dist/Kinesis.app "$output_dir/Kinesis-$version-local.zip"

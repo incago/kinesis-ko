@@ -84,11 +84,16 @@ struct WritePage: View {
     @ObservedObject var model: BandModel
     @ObservedObject private var recording: BandModelRecording
 
-    init(model: BandModel) {
+    let viewportHeight: CGFloat
+
+    init(model: BandModel, viewportHeight: CGFloat) {
+        self.viewportHeight = viewportHeight
         self.model = model
         _recording = ObservedObject(wrappedValue: HandwritingSession.shared.recording(for: model))
     }
 
+    @State private var korean = false
+    private var showKorean: Bool { recording.isRunning ? recording.koreanSession : korean }
     private var on: Bool { recording.phase == .preparing || recording.phase == .recording }
     private var guided: Bool { recording.writingTrialIndex != nil }
     private var canStart: Bool { !recording.isRunning && recording.ready }
@@ -96,19 +101,26 @@ struct WritePage: View {
     /// One short line, only when something needs saying.
     private var status: String? {
         switch recording.phase {
-        case .preparing: return "getting the band ready"
+        case .preparing:
+            if recording.status.hasPrefix("필기 설정 확인") { return recording.status }
+            return "getting the band ready"
         case .restoring: return "setting the band back to normal"
+        case .recording: return nil
         default: break
         }
-        if !model.live { return "connect your band to write" }
+        if !model.live { return showKorean ? "밴드가 없으면 자모 입력에서 조합을 연습할 수 있어요." : "connect your band to write" }
         if model.modelRecoveryRequired { return "reconnect your band to finish setting it back to normal" }
         if model.modelControlsUnavailable && !recording.isRunning { return "another recording is using the band" }
         return nil
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 26) {
-            Text("write on any surface.").font(KinesisType.title).tracking(-1.2).reveal(0)
+        VStack(alignment: .leading, spacing: WorkspaceSize.sectionGap) {
+            PageHeader(LocalizedStringKey(showKorean ? "한글 자모 필기" : "write on any surface.")) {
+                PillTray(options: [Choice(false, "English"), Choice(true, "한글")],
+                         selection: showKorean, select: { korean = $0 }, label: "Language")
+                    .disabled(recording.isRunning)
+            }.reveal(0)
             VStack(alignment: .leading, spacing: 8) {
                 OpenRow(title: "handwriting", detail: "experimental") {
                     Toggle("Handwriting", isOn: Binding(get: { on }, set: { $0 ? startWriting(guided: false) : recording.finish() }))
@@ -116,39 +128,46 @@ struct WritePage: View {
                         .disabled(recording.phase == .restoring || (!on && !canStart))
                 }
                 if let status {
-                    Text(status).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+                    Text(LocalizedStringKey(status)).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
                         .transition(.opacity)
                 }
             }.reveal(1)
 
-            stage.reveal(2)
-
-            HStack(alignment: .center, spacing: 10) {
-                Text("push forward for a space. sweep back to delete.")
-                    .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
-                Spacer()
-                if !recording.candidateText.isEmpty && !guided {
-                    Button("clear") { recording.clearHandwriting() }.buttonStyle(KinesisButtonStyle())
-                    Button("copy") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(recording.candidateText, forType: .string)
-                    }.buttonStyle(KinesisButtonStyle(prominent: true))
-                }
-            }.reveal(3)
-
+            if showKorean {
+                JamoPanel(lab: recording.jamoLab, ready: recording.phase == .recording, offline: !recording.isRunning)
+            } else {
+                englishStage
+            }
             if let problem = recording.problem { ErrorNote(text: problem) }
         }
         .animation(KinesisMotion.settle, value: status)
         .animation(KinesisMotion.settle, value: recording.candidateText.isEmpty)
         .onExitCommand { if recording.isRunning { recording.finish() } }
         .onAppear {
-            // A guided test started from Readings runs here, where its prompts show.
             if let split = HandwritingSession.shared.takePendingTest() {
+                korean = false
                 recording.handwritingSplit = split
                 startWriting(guided: true)
             }
         }
         .onDisappear { HandwritingSession.shared.finish() }
+    }
+
+    @ViewBuilder private var englishStage: some View {
+        stage.reveal(2)
+
+        HStack(alignment: .center, spacing: 10) {
+            Text("push forward for a space. sweep back to delete.")
+                .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+            Spacer()
+            if !recording.candidateText.isEmpty && !guided {
+                Button("clear") { recording.clearHandwriting() }.buttonStyle(KinesisButtonStyle())
+                Button("copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(recording.candidateText, forType: .string)
+                }.buttonStyle(KinesisButtonStyle(prominent: true))
+            }
+        }.reveal(3)
     }
 
     /// The page's one stage: the writing, or a guided test's prompt while one runs.
@@ -164,9 +183,10 @@ struct WritePage: View {
                             Circle().fill(KinesisStyle.accent).frame(width: 7, height: 7).opacity(0.45 + 0.55 * (1 - beat))
                         }
                     }
-                    Text(on ? (recording.phase == .recording ? "write with your band hand" : "one moment") : "your writing shows up here")
-                        .font(.system(size: 26, weight: .light)).foregroundStyle(KinesisStyle.secondary)
-                }.padding(26)
+                    if !on { Image(systemName: "pencil.line").font(.title2).foregroundStyle(KinesisStyle.secondary) }
+                    Text(LocalizedStringKey(on ? (recording.phase == .recording ? "write with your band hand" : "one moment") : "your writing shows up here"))
+                        .font(.system(size: 19, weight: .regular)).foregroundStyle(KinesisStyle.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     Text(recording.candidateText)
@@ -176,7 +196,8 @@ struct WritePage: View {
                 }.scrollIndicators(.hidden)
             }
         }
-        .frame(height: 230)
+        .frame(height: max(230, viewportHeight - 280))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(on ? KinesisStyle.accent : KinesisStyle.line).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Handwriting")
     }
@@ -210,7 +231,7 @@ struct WritePage: View {
 
     private func startWriting(guided: Bool) {
         recording.guidedHandwriting = guided
-        recording.start()
+        recording.start(korean: korean && !guided)
     }
 
 }

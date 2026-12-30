@@ -23,6 +23,11 @@ public struct BandEvent: Sendable {
         case battery(Int)
         case batteryStatus(BandBatteryStatus?)
         case preparing, connected, disconnected, heartbeat
+        case recoveryDetails(RecoveryDetails)
+        case otaReport([String], [RecoveryItem: FileVerification])
+        case recovery(RecoveryProgress)
+        case firmwareStatus(FirmwareStatus?)
+        case activeMode(ActiveModeStatus)
         case gesture(BandGesture)
         case dialState(Bool)
         case dialTurn(Double)

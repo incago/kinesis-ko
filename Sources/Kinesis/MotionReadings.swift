@@ -120,7 +120,7 @@ struct MotionReadingsView: View {
             .frame(height: 120)
             .overlay {
                 if motion.samples.isEmpty {
-                    Text(live ? "waiting for motion…" : "connect your band to see its motion.")
+                    Text(LocalizedStringKey(live ? "waiting for motion…" : "connect your band to see its motion."))
                         .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
                 }
             }

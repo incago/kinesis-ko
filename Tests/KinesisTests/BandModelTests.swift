@@ -2,12 +2,19 @@ import AppKit
 import Combine
 import Foundation
 import Testing
-import KinesisCore
+@testable import KinesisCore
 @testable import Kinesis
 
 @MainActor final class RecordedConnection: BandConnection {
     private var onEvent: ((BandEvent) -> Void)?
     private var onEnd: ((Error?) -> Void)?
+    var firmwareDevice: FirmwareDevice?
+    var updateCalls: [InstallAction] = []
+    func beginUpdate(_ action: InstallAction, expected: FirmwareStatus, package: VerifiedUpdate, wrapped: Data?) throws {
+        updateCalls.append(action)
+    }
+    var statusReads = 0
+    func queryFirmwareStatus() throws { statusReads += 1 }
     var rawEMGMode = false
     var rawWriteError: Error?
     private(set) var modelCaptureRequests: [Bool] = []
@@ -145,7 +152,7 @@ import KinesisCore
     await model.shutdown()
 }
 
-@Test @MainActor func gestureTotalSurvivesRelaunchWithoutCountingDuplicateOrStaleInput() async throws {
+@Test @MainActor func gestureCountIsSessionOnlyAndIgnoresDuplicateOrStaleInput() async throws {
     let defaults = MemoryDefaults()
     defaults.set(73, forKey: "totalGestureCount")
     let connection = RecordedConnection()
@@ -159,12 +166,12 @@ import KinesisCore
     connection.send(.gesture(stale), at: stale.receivedAt)
     connection.send(.battery(65))
     try await waitUntil { model.battery == 65 }
-    #expect(model.totalGestureCount == 74)
+    #expect(model.totalGestureCount == 1)
     #expect(model.gestureCount == 1)
-    #expect(defaults.integer(forKey: "totalGestureCount") == 74)
+    #expect(defaults.integer(forKey: "totalGestureCount") == 73)
     await model.shutdown()
     let reopened = BandModel(defaults: defaults, connection: RecordedConnection(), sessionStore: SavedSessionStore(), clock: { 100 })
-    #expect(reopened.totalGestureCount == 74)
+    #expect(reopened.totalGestureCount == 0)
     #expect(reopened.gestureCount == 0)
     await reopened.shutdown()
 }
@@ -1091,7 +1098,7 @@ func recoveryCancelsPendingReconnect(action: String) async throws {
     #expect(newConnection.requests.isEmpty && !reopened.wantsConnection)
     #expect(reopened.selectedAddress.isEmpty && reopened.devices.isEmpty && reopened.canScan)
     #expect(reopened.startsAutomatically && !reopened.showingSetup && reopened.bandHand == .left)
-    #expect(reopened.totalGestureCount == 73 && reopened.dialSensitivity == 2)
+    #expect(reopened.totalGestureCount == 0 && reopened.dialSensitivity == 2)
     let found = BandDevice(address: UUID().uuidString, name: remembered.name, rssi: -45)
     reopened.scan()
     newConnection.send(.devices([found]))
@@ -1265,7 +1272,7 @@ private struct FakePairClient: BandPairClient {
     await model.shutdown()
 }
 
-@Test @MainActor func pairBandRetriesAMismatchOnceThenEnrollsWithTheSavedSession() async throws {
+@Test @MainActor func pairBandNeverReclaimsAfterAMismatchEvenWithSavedSession() async throws {
     let defaults = MemoryDefaults()
     let band = "test-\(UUID().uuidString)"
     defer { BandIdentity.delete(for: band) }
@@ -1281,22 +1288,13 @@ private struct FakePairClient: BandPairClient {
     #expect(model.hasBandIdentity && !model.showsPairAction)
     model.pairBand()
     #expect(connection.requests == ["connect \(band)"] && model.pairInProgress)
-    // The band refuses the stored key: one retry drops the identity.
-    connection.finish(error: BandIdentityMismatchError("band enrolled to a different key. forget the stored band identity to reconnect without it."))
-    try await waitUntil { connection.requests == ["connect \(band)", "connect \(band)"] }
-    #expect(model.pairInProgress && model.pairFailure == nil && model.error == nil)
-    // The retry is rejected too: the pipeline claims the band instead.
-    connection.finish(error: KinesisError(message: "The band rejected gesture setup. Try reconnecting."))
-    try await waitUntil { connection.requests == ["connect \(band)", "connect \(band)", "enroll \(band)"] }
-    #expect(model.enrollmentStage == .pairing)
-    connection.send(.connected)
-    try await waitUntil { connection.requests.count == 4 }
-    #expect(connection.requests.last == "connect \(band)")
-    connection.send(.connected)
-    try await waitUntil { !model.pairInProgress }
-    // The session survives; no sign-in ever appeared.
-    #expect(store.saved?.accessToken == "saved" && model.hasSavedMetaSession)
-    #expect(model.pairFailure == nil && model.error == nil)
+    connection.finish(error: BandIdentityMismatchError("identity rejected"))
+    #expect(!model.pairInProgress && model.bandRejectsIdentity)
+    model.pairBand()
+    connection.finish(error: KinesisError(message: "The band rejected gesture setup"))
+    #expect(connection.requests == ["connect \(band)", "connect \(band)"])
+    #expect(model.enrollmentStage == .idle && model.hasBandIdentity && model.protectedPairing)
+    #expect(store.saved?.accessToken == "saved")
     await model.shutdown()
 }
 
@@ -2116,4 +2114,68 @@ private struct FakePairClient: BandPairClient {
     try await Task.sleep(for: .milliseconds(500))
     #expect(rig.controls.clicks.count == 2)
     #expect(rig.controls.buttonEvents.filter(\.down).count == rig.controls.buttonEvents.filter { !$0.down }.count)
+}
+
+@Test @MainActor func missingLinkStatusAfterClaimRetriesOnlyTheConnection() async throws {
+    let defaults = MemoryDefaults()
+    let band = BandDevice(address: "busy-test-band", name: "Meta Band")
+    defaults.set(try JSONEncoder().encode(band), forKey: "band")
+    let connection = RecordedConnection()
+    let store = SavedSessionStore()
+    store.saved = MetaSession(accessToken: "test", userID: "7")
+    let model = BandModel(defaults: defaults, connection: connection, controls: RecordingControls(),
+                          pairClient: { _ in FakePairClient() }, sessionStore: store, clock: { 100 })
+    model.pairBand()
+    connection.send(.ceremonyStage("establishing trust"))
+    connection.finish(error: BandLinkUnavailable())
+    #expect(model.pairing.failed == .ready && model.pairing.completed.contains(.claim))
+    #expect(model.pairing.detail.contains("another device"))
+    model.pairBand()
+    #expect(model.pairing.current == .ready)
+    connection.finish(error: BandLinkUnavailable())
+    #expect(model.pairing.failed == .ready)
+    model.pairBand()
+    connection.finish(error: BandIdentityMismatchError("identity rejected"))
+    #expect(!model.pairInProgress)
+    #expect(model.pairing.failed == .find)
+    #expect(connection.requests == ["enroll busy-test-band", "connect busy-test-band", "connect busy-test-band"])
+    await model.shutdown()
+}
+
+@Test func firmwareInputChannels() {
+    #expect(NativeBandConnection.inputPSM(Data([255, 0])) == 255)
+    #expect(NativeBandConnection.inputPSM(Data([129, 0])) == 129)
+    #expect(NativeBandConnection.inputPSM(Data([0, 0])) == nil)
+    #expect(NativeBandConnection.inputPSM(Data([129])) == nil)
+}
+
+@Test @MainActor func automaticFirmwareChangeChecksOnlyTheConnectedBand() async throws {
+    let defaults = MemoryDefaults()
+    let band = BandDevice(address: UUID().uuidString, name: "Test Band")
+    defaults.set(try JSONEncoder().encode(band), forKey: "band")
+    let connection = RecordedConnection()
+    let model = BandModel(defaults: defaults, connection: connection, controls: RecordingControls(),
+                          sessionStore: SavedSessionStore(), clock: { 100 })
+    for version in ["770435744", "1107599527"] {
+        connection.firmwareDevice = FirmwareDevice(serial: "test", software: version, revision: "test", handwriting: nil)
+        model.connect()
+        connection.send(.connected)
+        connection.send(.heartbeat)
+        connection.send(.heartbeat)
+        #expect(model.live)
+        #expect(model.connectionGestureBase == model.gestureCount)
+        if version == "770435744" {
+            #expect(connection.statusReads == 0)
+            connection.send(.gesture(BandGesture(sequence: 1, timestampUs: 1000, finger: "thumb", action: "left", receivedAt: 100)))
+            #expect(model.gestureCount == 1)
+        } else {
+            #expect(connection.statusReads == 1 && model.previousFirmware == "770435744")
+            #expect(model.connectionGestureBase == 1)
+        }
+        model.disconnect()
+        connection.finish()
+        try await waitUntil { !model.busy }
+    }
+    #expect(connection.requests == ["connect \(band.address)", "connect \(band.address)"])
+    await model.shutdown()
 }

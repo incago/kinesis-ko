@@ -73,6 +73,7 @@ public enum BandIdentity {
     public static func delete(for band: String) {
         remove(account: band)
         remove(account: band + bandKeySuffix)
+        deleteSnapshot(band)
     }
 
     /// Parse a recovered `band-identity-record.json`. Mirrors the reference
@@ -139,4 +140,90 @@ public enum BandIdentity {
         ]
         SecItemDelete(query as CFDictionary)
     }
+}
+
+// A local, write-once recovery copy. Never replace a different live key.
+extension BandIdentity {
+    private static func snapshotAccount(_ id: String) -> String { id + ".recovery.v1" }
+
+    private static func lookup(_ account: String) throws -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let code = SecItemCopyMatching(query as CFDictionary, &result)
+        if code == errSecItemNotFound { return nil }
+        guard code == errSecSuccess, let data = result as? Data else {
+            throw BandProtocolError("Keychain unavailable")
+        }
+        return data
+    }
+
+    private static func insertMissing(_ data: Data, _ account: String) throws {
+        if let current = try lookup(account) {
+            guard current == data else { throw BandProtocolError("Identity conflict") }
+            return
+        }
+        let attributes: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+            kSecValueData as String: data
+        ]
+        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess,
+              try lookup(account) == data else { throw BandProtocolError("Keychain write failed") }
+    }
+
+    public static func hasSnapshot(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: snapshotAccount(id)
+        ]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    // Missing and inaccessible Keychain records must not be treated alike.
+    public static func canEnrollNewIdentity(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        do {
+            return try lookup(id) == nil && lookup(id + bandKeySuffix) == nil && lookup(snapshotAccount(id)) == nil
+        } catch { return false }
+    }
+
+    public static func matchesBackup(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        do {
+            guard let key = try lookup(id), key.count == 32, let copy = try lookup(snapshotAccount(id)) else { return false }
+            let peer = try lookup(id + bandKeySuffix) ?? Data()
+            return (peer.isEmpty || peer.count == 65) && copy == key + peer
+        } catch { return false }
+    }
+
+    public static func backup(_ id: String) throws {
+        guard !id.isEmpty, let key = try lookup(id) else { throw BandProtocolError("Missing identity") }
+        _ = try P256.Signing.PrivateKey(rawRepresentation: key)
+        let band = try lookup(id + bandKeySuffix) ?? Data()
+        if !band.isEmpty { _ = try P256.Signing.PublicKey(x963Representation: band) }
+        try insertMissing(key + band, snapshotAccount(id))
+    }
+
+    public static func restoreMissing(_ id: String) throws {
+        guard !id.isEmpty, let data = try lookup(snapshotAccount(id)), [32, 97].contains(data.count) else {
+            throw BandProtocolError("Missing or invalid backup")
+        }
+        let key = Data(data.prefix(32)), band = Data(data.dropFirst(32))
+        _ = try P256.Signing.PrivateKey(rawRepresentation: key)
+        if !band.isEmpty { _ = try P256.Signing.PublicKey(x963Representation: band) }
+        let current = try lookup(id), peer = try lookup(id + bandKeySuffix)
+        guard current == nil || current == key, peer == nil || peer == band else {
+            throw BandProtocolError("Identity conflict")
+        }
+        if !band.isEmpty { try insertMissing(band, id + bandKeySuffix) }
+        try insertMissing(key, id)
+    }
+
+    static func deleteSnapshot(_ id: String) { remove(account: snapshotAccount(id)) }
 }

@@ -6,6 +6,10 @@ import KinesisCore
 /// what every gesture will do.
 struct OverviewPage: View {
     @ObservedObject var model: BandModel
+    let viewport: CGSize
+    private var handSize: CGFloat {
+        max(260, min(viewport.height - 338, viewport.width * 0.48, 410))
+    }
     /// Degrees the wrist has turned since the pinch began, as the band's gyro estimates them.
     @State private var wristTurn = 0.0
     /// The light on the ring travels further than the wrist, so a small turn is easy to see.
@@ -32,16 +36,17 @@ struct OverviewPage: View {
         }
     }
 
-    /// The hand floats on the page, with no box: its ring and its caption sit around it.
+    /// Keep the caption clear of the hand even at the smallest window size.
     private var stage: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
+        HStack(spacing: 4) {
+            GestureCaption(model: model)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
                 // The electrodes sit on top of the hand's view, so its square never hides them.
                 HandView(scene: HandSceneView(hand: model.bandHand, highlight: handHighlight, gesture: model.recognizedGesture,
                                               revision: model.gestureCount, sustained: model.pinchedFinger != nil || model.dialEngaged,
                                               roll: model.dialEngaged ? wristTurn : 0))
-                    .frame(width: 350, height: 350)
+                    .frame(width: handSize, height: handSize)
                     // The hand's own pool of light on the field.
                     .background {
                         // White on white needs no more light. On the dark field the hand gets a pool of its own.
@@ -54,8 +59,13 @@ struct OverviewPage: View {
                             .allowsHitTesting(false)
                     }
             }
-            GestureCaption(model: model).frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(height: 350)
+        }
+        .padding(.vertical, 10)
+        .padding(.leading, 26)
+        .padding(.trailing, 12)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .background(KinesisStyle.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(KinesisStyle.line))
     }
 
     private var handHighlight: HandHighlight {
@@ -75,7 +85,17 @@ struct OverviewPage: View {
 private struct GestureCaption: View {
     @ObservedObject var model: BandModel
 
+    @Environment(\.locale) private var locale
     private var words: (before: String, strong: String, after: String) {
+        if locale.language.languageCode?.identifier == "ko" {
+            guard model.live else { return ("밴드 ", "연결 대기 중", "") }
+            if model.dialEngaged { return ("검지 ", "핀치 + 회전", "") }
+            switch model.recognizedGesture {
+            case .swipe(let direction): return ("", direction.label.lowercased(), "")
+            case .tap(let tap): return ("", tap.label.lowercased(), "")
+            case nil: return ("제스처 ", "대기 중", "")
+            }
+        }
         guard model.live else { return ("waiting for your ", "band", "") }
         if model.dialEngaged { return ("index pinch + ", "turn", "") }
         switch model.recognizedGesture {
@@ -105,13 +125,16 @@ private struct GestureCaption: View {
                 // The words swap at once. The glow carries the feedback, so a fast
                 // second gesture never has a half-finished transition to interrupt.
                 (Text(words.before).foregroundStyle(KinesisStyle.secondary).fontWeight(.light)
-                    + Text(words.strong).foregroundStyle(KinesisStyle.ink).fontWeight(.medium)
+                    + Text(LocalizedStringKey(words.strong)).foregroundStyle(KinesisStyle.ink).fontWeight(.medium)
                     + Text(words.after).foregroundStyle(KinesisStyle.secondary).fontWeight(.light))
-                    .font(.system(size: 28)).tracking(-0.7)
+                    .font(.system(size: 26)).tracking(-0.7).minimumScaleFactor(0.84)
                 if let action {
                     HStack(spacing: 7) {
                         Image(systemName: "arrow.turn.down.right").font(.system(size: 10, weight: .semibold))
-                        Text(model.controlsEnabled ? action : "paused · " + action)
+                        HStack(spacing: 4) {
+                            if !model.controlsEnabled { Text("paused ·") }
+                            Text(LocalizedStringKey(action))
+                        }
                     }
                     .font(KinesisType.label)
                     .foregroundStyle(model.controlsEnabled && action != "unassigned" ? KinesisStyle.accent : KinesisStyle.secondary)
@@ -178,17 +201,18 @@ private struct GestureMap: View {
                                     .foregroundStyle(KinesisStyle.secondary)
                                     .overlay(Image(systemName: entry.symbol).font(.system(size: 12))
                                         .foregroundStyle(KinesisStyle.accent).opacity(glow))
-                                Text(entry.gesture).font(KinesisType.body)
+                                Text(LocalizedStringKey(entry.gesture)).font(KinesisType.body)
                                 Spacer(minLength: 8)
-                                Text(entry.action).font(KinesisType.caption).lineLimit(1)
+                                Text(LocalizedStringKey(entry.action)).font(KinesisType.caption).lineLimit(1)
                                     .foregroundStyle(KinesisStyle.secondary.opacity(entry.assigned ? 1 : 0.6))
                                     .overlay(alignment: .trailing) {
-                                        Text(entry.action).font(KinesisType.caption).lineLimit(1)
+                                        Text(LocalizedStringKey(entry.action)).font(KinesisType.caption).lineLimit(1)
                                             .foregroundStyle(KinesisStyle.accent).opacity(glow)
                                     }
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 9)
+                            .padding(.horizontal, 12).padding(.vertical, 11)
                             .background(KinesisStyle.accent.opacity(0.13 * glow), in: RoundedRectangle(cornerRadius: 10))
+                            .background(KinesisStyle.surface.opacity(0.58), in: RoundedRectangle(cornerRadius: 10))
                             .accessibilityElement(children: .combine)
                         }
                     }

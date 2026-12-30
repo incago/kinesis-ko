@@ -27,8 +27,8 @@ struct AppearanceMenu: View {
         Menu {
             ForEach(AppAppearance.allCases) { option in
                 Button { appearance = option } label: {
-                    if appearance == option { Label(option.rawValue, systemImage: "checkmark") }
-                    else { Text(option.rawValue) }
+                    if appearance == option { Label(LocalizedStringKey(option.rawValue), systemImage: "checkmark") }
+                    else { Text(LocalizedStringKey(option.rawValue)) }
                 }
             }
         } label: {
@@ -171,14 +171,32 @@ struct KinesisIconStyle: ButtonStyle {
     }
 }
 
+/// A schematic wristband drawn entirely with SwiftUI shapes.
 struct BandArtwork: View {
-    private static let image = Bundle.kinesis.url(forResource: "neural-band", withExtension: "png").flatMap(NSImage.init(contentsOf:))
     var body: some View {
         GeometryReader { geometry in
-            if let image = Self.image {
-                Image(nsImage: image).resizable().scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+            let size = min(geometry.size.width, geometry.size.height * 1.25)
+            ZStack {
+                Ellipse()
+                    .strokeBorder(KinesisStyle.ink.opacity(0.16), lineWidth: size * 0.13)
+                Ellipse()
+                    .strokeBorder(KinesisStyle.ink.opacity(0.8), lineWidth: size * 0.095)
+                Ellipse()
+                    .strokeBorder(KinesisStyle.secondary, style: StrokeStyle(
+                        lineWidth: size * 0.055, dash: [size * 0.008, size * 0.022]))
+                    .padding(size * 0.02)
+                Capsule()
+                    .fill(KinesisStyle.ink)
+                    .frame(width: size * 0.53, height: size * 0.19)
+                    .overlay {
+                        Image(systemName: "waveform").font(.system(size: size * 0.12, weight: .semibold))
+                            .foregroundStyle(KinesisStyle.fieldTop)
+                    }
+                    .offset(y: -size * 0.27)
             }
-        }.accessibilityLabel("Meta Neural Band product image")
+            .frame(width: size * 0.87, height: size * 0.66)
+            .rotationEffect(.degrees(-12))
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+        }.accessibilityHidden(true)
     }
 }

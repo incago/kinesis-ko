@@ -3,5 +3,17 @@ dist/
 .DS_Store
 .swiftpm/
 local/
+air-gestures-band*.json
 __pycache__/
 .opencode/
+*-right*.json
+*.p12
+*.pem
+*.mobileprovision
+*.key
+.env
+.env.*
+*.jsonl
+*.ndjson
+*.emg
+*.log

@@ -13,28 +13,29 @@ private func sample(sequence: UInt64 = 0, count: Int = 100, value: Float = -log(
 }
 
 /// Response layouts match the observed RPC/Uniband schema, including omitted zero defaults.
-private func reply(_ request: BandModelCapture.Request, readback: UInt64? = nil, code: UInt64 = 0) -> Data {
+private func reply(_ request: BandModelCapture.Request, readback: UInt64? = nil, code: UInt64 = 0, count: UInt64 = 38, collection: Int = 27, model: Int = 28, modelField: Int = 11) -> Data {
     let payload: Data
     switch request.operation {
+    case .deviceState(let state): payload = BandWire.field(6, BandWire.field(6, readback ?? state))
     case .streams(let enabled):
         payload = BandWire.field(5, [3, 4, 6, 22, 23].reduce(into: Data()) { $0 += BandWire.field($1, ($1 == 3 || $1 == 6 || enabled) ? 1 : 0) })
-    case .claim: payload = BandWire.field(14, BandWire.field(1, BandWire.field(1, 38)))
+    case .claim: payload = BandWire.field(14, BandWire.field(1, BandWire.field(1, count)))
     case .info(let id):
-        let name = id == 27 ? "data-collection" : "data-collection-model"
+        let name = id == collection ? "data-collection" : id == model ? "data-collection-model" : "unrelated"
         payload = BandWire.field(14, BandWire.field(2, BandWire.field(4, UInt64(id)) + BandWire.field(3, Data(name.utf8))))
     case .write(let id, _):
         payload = BandWire.field(14, BandWire.field(3, BandWire.field(1, UInt64(id)) + BandWire.field(2, 1) + BandWire.field(3, code)))
     case .snapshot(let id):
         // A band in its normal mode, unless the test says otherwise.
-        let v = readback ?? (id == 27 ? 0 : 2)
+        let v = readback ?? (id == collection ? 0 : 2)
         let scalar = v == 0 ? Data() : BandWire.field(1, v)
         payload = BandWire.field(14, BandWire.field(3, BandWire.field(1, UInt64(id)) + BandWire.field(3, code)
-            + BandWire.field(id == 27 ? 8 : 11, scalar)))
+            + BandWire.field(id == collection ? 8 : modelField, scalar)))
     case .read(let id, let value):
         let v = readback ?? value
         let scalar = v == 0 ? Data() : BandWire.field(1, v)
         payload = BandWire.field(14, BandWire.field(3, BandWire.field(1, UInt64(id)) + BandWire.field(3, code)
-            + BandWire.field(id == 27 ? 8 : 11, scalar)))
+            + BandWire.field(id == collection ? 8 : modelField, scalar)))
     case .config: payload = BandWire.field(6, BandWire.field(46, BandWire.field(3, 2) + BandWire.field(5, 9)))
     }
     return BandWire.field(1, request.id) + BandWire.field(2, 1) + payload
@@ -179,7 +180,7 @@ private func restored(_ capture: BandModelCapture, from start: Double, dropping 
         capture.receive(channel: request.channel, payload: reply(request), at: now + 0.01)
         now += 0.02
     }
-    #expect(seen == [.claim, .info(27), .info(28), .write(28, 2), .write(27, 0),
+    #expect(seen == [.claim, .info(27), .info(28), .snapshot(27), .snapshot(28), .write(28, 2), .write(27, 0),
                      .read(28, 2), .read(27, 0), .config, .streams(false)])
     #expect(capture.status.restorationVerified && !capture.status.active)
     #expect(!capture.streamWanted)
@@ -194,6 +195,91 @@ private func restored(_ capture: BandModelCapture, from start: Double, dropping 
     if rejected {
         capture.receive(channel: info.channel, payload: BandWire.field(1, info.id) + BandWire.field(2, 2), at: 0.03)
     }
-    #expect(capture.next(at: 6) == nil)
+    var now = 6.0
+    while let request = capture.next(at: now) {
+        guard case .info = request.operation else { Issue.record("Unexpected setting access"); return }
+        capture.receive(channel: request.channel, payload: reply(request), at: now)
+        now += 0.1
+    }
     #expect(capture.status.phase == .finished && !capture.status.restorationVerified)
+}
+
+@Test(arguments: [(19, 20), (8, 4)]) func discoversControlsByNameAndRestoresThem(ids: (Int, Int)) throws {
+    let (c, m) = ids
+    let field = c == 19 ? 4 : 11
+    let capture = BandModelCapture()
+    var now = 0.0
+    func drain() throws -> [BandModelCapture.Operation] {
+        var seen: [BandModelCapture.Operation] = []
+        while let r = capture.next(at: now) {
+            seen.append(r.operation)
+            if case .write(let id, let value) = r.operation {
+                let body = try ProtoFields(ProtoFields(r.payload(streams: Data())).bytes(14))
+                let write = try ProtoFields(body.bytes(3))
+                #expect(try write.requiredInteger(1) == UInt64(id))
+                #expect(try ProtoFields(write.bytes(id == c ? 7 : field - 1)).integer(1) == value)
+            }
+            capture.receive(channel: r.channel, payload: reply(r, count: 27, collection: c, model: m, modelField: field), at: now)
+            now += 0.01
+        }
+        return seen
+    }
+    try capture.start(at: now)
+    let setup = try drain()
+    #expect(setup.suffix(7) == [.snapshot(c), .snapshot(m), .write(c, 1), .write(m, 5), .read(c, 1), .read(m, 5), .config])
+    for i in 0..<5 { capture.receive(try sample(sequence: UInt64(i)), at: now) }
+    _ = capture.next(at: now)
+    #expect(capture.status.phase == .ready)
+    capture.restore(at: now)
+    let expected: [BandModelCapture.Operation] = [.write(m, 2), .write(c, 0), .read(m, 2), .read(c, 0), .config, .streams(false)]
+    #expect(try drain() == expected)
+    #expect(capture.status.restorationVerified)
+    try capture.recoverNormalMode(at: now)
+    #expect(try drain().suffix(6) == expected[...])
+    #expect(capture.status.restorationVerified)
+}
+
+@Test(arguments: [false, true]) func unknownModelFormatNeverWrites(recovery: Bool) throws {
+    let capture = BandModelCapture()
+    if recovery { try capture.recoverNormalMode(at: 0) } else { try capture.start(at: 0) }
+    var now = 0.0
+    while let r = capture.next(at: now) {
+        if case .write = r.operation { Issue.record("Unexpected write"); return }
+        capture.receive(channel: r.channel, payload: reply(r, modelField: 12), at: now)
+        now += 0.01
+    }
+    #expect(capture.status.problem?.contains("Unknown handwriting") == true)
+    #expect(capture.status.phase == .finished)
+}
+
+@Test func waitingStatusReportsOnlyFormatAndCount() throws {
+    let capture = BandModelCapture()
+    try prepare(capture)
+    capture.noteInput(kind: 0x0200020c, payload: try sample(sequence: 123456).payload)
+    _ = capture.next(at: 3)
+    #expect(capture.status.message.contains("P3·400B"))
+    #expect(!capture.status.message.contains("123456"))
+    #expect(capture.status.phase == .preparing)
+    #expect(restored(capture, from: 4).last == .streams(false))
+    #expect(capture.status.restorationVerified)
+}
+
+@Test func nativeWritingAndRestoration() throws {
+    let capture = BandModelCapture()
+    try capture.start(at: 0, native: true)
+    #expect(capture.streamFields == [4])
+    for op in [BandModelCapture.Operation.deviceState(4), .streams(true)] {
+        let req = try #require(capture.next(at: 0.1))
+        #expect(req.operation == op)
+        #expect(capture.receive(channel: req.channel, payload: reply(req), at: 0.2))
+    }
+    for i in 0..<5 { capture.receive(try sample(sequence: UInt64(i)), at: 1) }
+    _ = capture.next(at: 1.1)
+    #expect(capture.status.phase == .ready)
+    capture.restore(at: 2)
+    #expect(restored(capture, from: 2) == [.deviceState(2), .streams(false)])
+    #expect(capture.status.restorationVerified)
+    try capture.recoverNormalMode(at: 4, native: true)
+    #expect(restored(capture, from: 4) == [.deviceState(2), .streams(false)])
+    #expect(capture.status.restorationVerified)
 }

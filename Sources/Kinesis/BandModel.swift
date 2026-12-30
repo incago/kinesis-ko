@@ -32,6 +32,7 @@ final class BandModel: ObservableObject {
     @Published var selectedAddress = "" {
         didSet { saveBand(); refreshIdentity(); setAirCursorEnabled(false); loadPointerReach() }
     }
+    @Published private(set) var activeMode: ActiveModeStatus = .waiting
     @Published private(set) var phase = "Disconnected"
     @Published private(set) var busy = false
     @Published private(set) var wantsConnection = false
@@ -238,7 +239,7 @@ final class BandModel: ObservableObject {
         if case .connect(let address) = activeOperation { return modelRecoveryBands.contains(address) }
         return modelRecoveryBands.contains(selectedAddress)
     }
-    var modelControlsUnavailable: Bool { modelRecordingOwner != nil || modelCaptureStatus.active || modelRecoveryRequired }
+    var modelControlsUnavailable: Bool { recoveryProgress?.busy == true || modelRecordingOwner != nil || modelCaptureStatus.active || modelRecoveryRequired }
 
     func acquireModelRecording(_ owner: UUID) throws {
         guard !modelControlsUnavailable else { throw KinesisError(message: "finish the band model operation before starting another recording.") }
@@ -327,13 +328,181 @@ final class BandModel: ObservableObject {
     private let connection: any BandConnection
     private let controls: any MacControls
     private let pairClient: @Sendable (MetaSession) -> any BandPairClient
+    @Published private(set) var backedUp = false
+    @Published private(set) var protectionResult: Bool?
+    @Published private(set) var otaChecks: [RecoveryItem: FileVerification] = [:]
+    @Published private(set) var recoveryDetails: RecoveryDetails?
+    private func resetOTAReport() {
+        recoveryDetails = nil
+        otaChecks = [:]
+        otaReport = []
+    }
+    @Published private(set) var otaReport: [String] = []
+    @Published private(set) var recoveryProgress: RecoveryProgress?
+    @Published private(set) var previousFirmware: String?
+    @Published private(set) var connectionGestureBase = 0
+    @Published private(set) var connectionID = UUID()
+    private var protectedKey: String { "protectedBand." + selectedAddress }
+    var protectedPairing: Bool {
+        !selectedAddress.isEmpty && (hasBandIdentity || backedUp || defaults.bool(forKey: protectedKey))
+    }
+
+    func backupIdentity() {
+        guard live, hasBandIdentity, !bandRejectsIdentity, !backedUp else { return }
+        do {
+            try BandIdentity.backup(selectedAddress)
+            backedUp = true
+            protectionResult = true
+        } catch { protectionResult = false }
+    }
+
+    func restoreIdentity() {
+        guard !busy, !live, !wantsConnection, backedUp, !pairInProgress else { return }
+        do {
+            try BandIdentity.restoreMissing(selectedAddress)
+            refreshIdentity()
+            protectionResult = true
+        } catch { protectionResult = false }
+    }
+
+    func readLocalStatus() {
+        guard live, !queryingOTA, recoveryProgress?.busy != true, !modelControlsUnavailable, pendingHand == nil else { return }
+        localStatusFailed = false
+        firmwareStatus = nil
+        queryingOTA = true
+        do { try connection.queryFirmwareStatus() } catch { queryingOTA = false; localStatusFailed = true }
+    }
+
+    private var updateActivity: NSObjectProtocol?
+    private var installTask: Task<Void, Never>?
+    private var pendingInstallKey: String { "waitingFor1107599527." + selectedAddress }
+    var updatePowerOK: Bool { (battery ?? 0) >= 50 && (charging == true || battery == 100) }
+    var updateReady: Bool {
+        live && wantsConnection && updatePowerOK && !selectedAddress.isEmpty && hasBandIdentity && backedUp
+            && !bandRejectsIdentity && !rawEMGWanted && !rawEMGActive && !rawEMGChanging
+            && !modelControlsUnavailable && pendingHand == nil && !queryingOTA && firmwareCheck != .checking
+            && recoveryProgress?.busy != true && firmwareDevice?.software == "770435744" && firmwareStatus?.installAction != nil
+            && !defaults.bool(forKey: pendingInstallKey) && installTask == nil
+    }
+
+    func confirmUpdate(package: VerifiedUpdate, expected: FirmwareStatus, session: UUID, action: InstallAction) {
+        guard updateReady, session == connectionID, firmwareStatus == expected,
+              expected.permits(action), let device = firmwareDevice else { return }
+        let address = selectedAddress
+        resetOTAReport()
+        recoveryProgress = .checking
+        installTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if session == connectionID { installTask = nil } }
+            do {
+                guard BandIdentity.matchesBackup(address) else { throw KinesisError(message: "Backup mismatch") }
+                var wrapped: Data?
+                if expected.needsUpdateKey {
+                    guard let login = sessionStore.restoreSession() else { throw KinesisError(message: "Meta login required") }
+                    wrapped = try await FirmwareCheck.updateKey(for: device, session: login)
+                }
+                try Task.checkCancellation()
+                guard live, wantsConnection, session == connectionID, selectedAddress == address, updatePowerOK,
+                      firmwareDevice?.serial == device.serial, firmwareStatus == expected, !rawEMGWanted,
+                      !rawEMGActive, pendingHand == nil, BandIdentity.matchesBackup(address) else {
+                    throw KinesisError(message: "Connection changed")
+                }
+                try connection.beginUpdate(action, expected: expected, package: package, wrapped: wrapped)
+                firmwareStatus = nil
+                updateActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                                       reason: "Kinesis firmware transfer")
+            } catch {
+                if session == connectionID && !Task.isCancelled { recoveryProgress = .stopped }
+            }
+        }
+    }
+
+    private func finishUpdateActivity() {
+        installTask?.cancel()
+        installTask = nil
+        if let updateActivity { ProcessInfo.processInfo.endActivity(updateActivity) }
+        updateActivity = nil
+    }
+
+    func verifyFiles(modelOnly: Bool = false) {
+        guard live, !queryingOTA, !modelControlsUnavailable, let status = firmwareStatus, status.canVerifyPair else { return }
+        do {
+            try connection.verifyFiles(status, modelOnly: modelOnly)
+            resetOTAReport()
+            recoveryProgress = .checking
+        } catch { recoveryProgress = .stopped }
+    }
+
+    func recoverTransfer(file: RecoveryFile?, expected: FirmwareStatus, session: UUID) {
+        guard live, connectionID == session, hasBandIdentity, backedUp, !modelControlsUnavailable,
+              !defaults.bool(forKey: pendingInstallKey),
+              !queryingOTA, recoveryProgress?.busy != true, firmwareStatus == expected,
+              file == nil ? expected.canCancel : expected.canResume else { return }
+        do {
+            try connection.recoverTransfer(status: expected, file: file)
+            resetOTAReport()
+            recoveryProgress = .checking
+        } catch { recoveryProgress = .stopped }
+        firmwareStatus = nil
+    }
+
+    private func diagnoseConnection() {
+        resetOTAReport()
+        connectionID = UUID()
+        connectionGestureBase = gestureCount
+        previousFirmware = nil
+        guard let version = connection.firmwareDevice?.software, !selectedAddress.isEmpty else { return }
+        if defaults.bool(forKey: pendingInstallKey) {
+            recoveryProgress = version == String(RecoveryFile.version) ? .installed : .unconfirmed
+            if recoveryProgress == .installed { defaults.removeObject(forKey: pendingInstallKey) }
+        }
+        let key = "lastFirmware." + selectedAddress
+        if let old = defaults.string(forKey: key), old != version { previousFirmware = old }
+        defaults.set(version, forKey: key)
+    }
+
+    @Published private(set) var firmwareCheck = FirmwareCheck.Result.idle
+    @Published private(set) var firmwareStatus: FirmwareStatus?
+    @Published private(set) var localStatusFailed = false
+    @Published private(set) var queryingOTA = false
+    private var firmwareTask: Task<Void, Never>?
+    var firmwareDevice: FirmwareDevice? { live ? connection.firmwareDevice : nil }
+
+    private func clearFirmwareCheck() {
+        localStatusFailed = false
+        firmwareTask?.cancel()
+        firmwareTask = nil
+        firmwareCheck = .idle
+        queryingOTA = false
+        firmwareStatus = nil
+    }
+
+    func checkFirmware() {
+        guard live, recoveryProgress?.busy != true, !queryingOTA, firmwareCheck != .checking, !modelControlsUnavailable, pendingHand == nil else { return }
+        clearFirmwareCheck()
+        queryingOTA = true
+        do { try connection.queryFirmwareStatus() } catch { queryingOTA = false; localStatusFailed = true }
+        guard let device = firmwareDevice else { firmwareCheck = .unavailable; return }
+        firmwareCheck = .checking
+        firmwareTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            guard let login = self?.sessionStore.restoreSession() else {
+                self?.firmwareCheck = .noSession
+                return
+            }
+            let result = await FirmwareCheck.check(device, session: login)
+            guard !Task.isCancelled else { return }
+            self?.firmwareCheck = result
+        }
+    }
+
     private let sessionStore: any MetaSessionStoring
     private var enrollSession: MetaSession?
     /// Set when a ceremony HTTP step failed with an auth-class error; the
     /// login sheet appears once the connection has wound down.
     private var pendingRelogin = false
     private var connectRejections = 0
-    private var pairAttempts = 0
+    private var pairReconnectOnly = false
     private var activeOperation: BandOperation?
     private var router = GestureRouter()
     private var gate = ActionGate()
@@ -358,7 +527,7 @@ final class BandModel: ObservableObject {
     private var quitting = false
     private var automaticStartPending = false
     private var retries = 0
-    private let connectionLog = Logger(subsystem: "local.callbacked.kinesis", category: "connection")
+    private let connectionLog = Logger(.disabled)
     private var metricsAt = 0.0
     private var maxDeliveryDelay = 0.0
     private var maxInputGap = 0.0
@@ -498,7 +667,6 @@ final class BandModel: ObservableObject {
         try? connection.setRawEMGEnabled(rawEMGWanted)
         bandHand = BandHand(rawValue: defaults.string(forKey: "bandHand") ?? "") ?? .right
         showingSetup = !defaults.bool(forKey: "setupCompleted")
-        totalGestureCount = max(0, defaults.integer(forKey: "totalGestureCount"))
         if let data = defaults.data(forKey: "band"),
            let band = try? JSONDecoder().decode(BandDevice.self, from: data) {
             devices = [band]
@@ -570,9 +738,72 @@ final class BandModel: ObservableObject {
         }
     }
 
+    // Discovery never moves credentials. The new peripheral uses its own keychain account.
+    nonisolated static func replacement(for old: BandDevice, among found: [BandDevice]) -> BandDevice? {
+        let matches = found.filter { $0.name.caseInsensitiveCompare(old.name) == .orderedSame }
+        guard old.name.lowercased().hasPrefix("meta band "), matches.count == 1,
+              let candidate = matches.first, let id = UUID(uuidString: candidate.address),
+              let previous = UUID(uuidString: old.address), id != previous else { return nil }
+        return candidate
+    }
+
+    var canChangePeripheral: Bool {
+        !busy && !live && !wantsConnection && !pairInProgress && enrollmentStage == .idle && !quitting && !sleeping
+    }
+
+    var replacementDevice: BandDevice? {
+        guard canChangePeripheral, protectedPairing, hasBandIdentity || backedUp,
+              let old = devices.first(where: { $0.address == selectedAddress }) else { return nil }
+        return Self.replacement(for: old, among: devices.filter { discoveredAddresses.contains($0.address) })
+    }
+
+    var previousPeripheral: BandDevice? {
+        guard let data = defaults.data(forKey: "previousPeripheral." + selectedAddress) else { return nil }
+        return try? JSONDecoder().decode(BandDevice.self, from: data)
+    }
+
+    func reconnectDiscovered(_ candidate: BandDevice) {
+        guard candidate == replacementDevice, hasBandIdentity,
+              let target = UUID(uuidString: candidate.address),
+              let native = connection as? NativeBandConnection else { return }
+        guard BandIdentity.exists(for: selectedAddress) else {
+            error = "이 Mac에 저장된 기존 등록 키에 접근할 수 없습니다."
+            return
+        }
+        native.useDiscoveredPeripheral(target, for: selectedAddress)
+        connect()
+    }
+
+    func registerReplacement(_ candidate: BandDevice) {
+        guard backedUp, candidate == replacementDevice, let old = devices.first(where: { $0.address == selectedAddress }),
+              let data = try? JSONEncoder().encode(old) else { return }
+        defaults.set(data, forKey: "previousPeripheral." + candidate.address)
+        selectPeripheral(candidate)
+        pairBand()
+    }
+
+    func returnToPreviousPeripheral() {
+        guard canChangePeripheral, let old = previousPeripheral else { return }
+        selectPeripheral(old)
+    }
+
+    private func selectPeripheral(_ band: BandDevice) {
+        disconnect()
+        devices = [band]
+        discoveredAddresses.removeAll()
+        selectedAddress = band.address
+        pairFailure = nil
+        pairFailedStep = nil
+        error = nil
+        battery = nil
+        charging = nil
+        clearFirmwareCheck()
+    }
+
     func forgetBand() {
         guard !selectedAddress.isEmpty, !quitting else { return }
         disconnect()
+        defaults.removeObject(forKey: BandReconnect.key(selectedAddress))
         selectedAddress = ""
         devices.removeAll()
         discoveredAddresses.removeAll()
@@ -583,6 +814,9 @@ final class BandModel: ObservableObject {
 
     func refreshIdentity() {
         hasBandIdentity = !selectedAddress.isEmpty && BandIdentity.exists(for: selectedAddress)
+        backedUp = BandIdentity.hasSnapshot(selectedAddress)
+        protectionResult = nil
+        if hasBandIdentity || backedUp { defaults.set(true, forKey: protectedKey) }
         // A different band or a restored identity makes past rejections stale.
         bandRejectsIdentity = false
         connectRejections = 0
@@ -600,7 +834,10 @@ final class BandModel: ObservableObject {
         stopRawRecording()
         let address = selectedAddress
         if !address.isEmpty { forgetBand() }
+        defaults.removeObject(forKey: "previousPeripheral." + address)
         BandIdentity.delete(for: address)
+        defaults.removeObject(forKey: "protectedBand." + address)
+        defaults.removeObject(forKey: "lastFirmware." + address)
         sessionStore.deleteSession()
         hasSavedMetaSession = false
         pairFailure = nil
@@ -633,7 +870,7 @@ final class BandModel: ObservableObject {
             route: pairRoute, stage: enrollmentStage, failure: pairFailure, failedStep: pairFailedStep,
             emptyScans: emptyScans, hasRememberedBand: !selectedAddress.isEmpty,
             bandName: selectedAddress.isEmpty ? nil : bandName, identityRejected: hasBandIdentity && bandRejectsIdentity,
-            claimedThisRun: claimedThisRun, awaitingSystemPairing: awaitingSystemPairing,
+            claimedThisRun: claimedThisRun || pairReconnectOnly, awaitingSystemPairing: awaitingSystemPairing,
             hasSavedSession: hasSavedMetaSession, canPair: canPair))
     }
 
@@ -646,21 +883,23 @@ final class BandModel: ObservableObject {
         disconnect()
     }
 
-    /// The whole pipeline behind the band page's one button: scan when
-    /// nothing is remembered, connect, and evaluate the band's response. A
-    /// stored identity unlocks on connect. A mismatch, a persistent legacy
-    /// rejection, or a factory-fresh band auto-enrolls with the saved Meta
-    /// session (the sign-in sheet appears only without one) and reconnects.
+    /// Only new, unprotected bands may enter enrollment.
     func pairBand() {
         guard !busy, !quitting, !sleeping, enrollmentStage == .idle else { return }
+        if protectedPairing && !hasBandIdentity {
+            failPair("Restore the saved identity before reconnecting.", at: .ready)
+            return
+        }
+        pairReconnectOnly = protectedPairing || (!selectedAddress.isEmpty && pairFailedStep == .ready)
         disconnect()
         error = nil
         pairFailure = nil
         pairFailedStep = nil
         claimedThisRun = false
         pendingRelogin = false
-        pairAttempts = 0
-        if selectedAddress.isEmpty {
+        if pairReconnectOnly {
+            startPairConnect()
+        } else if selectedAddress.isEmpty {
             pairRoute = .scanning
             run(.scan)
         } else if BandIdentity.exists(for: selectedAddress) {
@@ -671,13 +910,13 @@ final class BandModel: ObservableObject {
     }
 
     private func startPairConnect() {
-        pairAttempts += 1
         pairRoute = .connecting
         enrollmentStage = .idle
         run(.connect(selectedAddress))
     }
 
     private func startPairEnrollment() {
+        guard !protectedPairing else { startPairConnect(); return }
         pairRoute = .enrolling
         // A saved session claims the band straight away; only its absence
         // opens the sign-in sheet.
@@ -699,6 +938,11 @@ final class BandModel: ObservableObject {
     }
 
     private func startEnrollment(with session: MetaSession) {
+        guard !protectedPairing, !BandIdentity.exists(for: selectedAddress), !BandIdentity.hasSnapshot(selectedAddress) else {
+            pairRoute = .none
+            failPair("Existing pairing protected", at: .ready)
+            return
+        }
         enrollSession = session
         let target = selectedAddress.isEmpty ? nil : selectedAddress
         run(.enroll(target))
@@ -740,7 +984,8 @@ final class BandModel: ObservableObject {
     }
 
     func connect() {
-        guard !selectedAddress.isEmpty, !busy, !quitting else { return }
+        guard !selectedAddress.isEmpty, !busy, !quitting, !protectedPairing || hasBandIdentity else { return }
+        pairFailure = nil
         wantsConnection = true
         retries = 0
         sensorRecoveryUsed = false
@@ -965,6 +1210,9 @@ final class BandModel: ObservableObject {
         heartbeat = nil
         airPointer.discard()
         cursorNeedsAnchor = true
+        clearFirmwareCheck()
+        recoveryProgress = recoveryProgress?.busy == true ? .stopped : nil
+        activeMode = .waiting
         motionDelay.reset()
         linkDelay = 0
         linkDelayAt = -.infinity
@@ -997,6 +1245,14 @@ final class BandModel: ObservableObject {
         router.reset()
         suspendActions()
         do {
+            if let native = connection as? NativeBandConnection {
+                native.reconnect = nil
+                if case .connect(let account) = command, account == selectedAddress, hasBandIdentity, pairRoute == .none {
+                    native.prepareReconnect(account: account, name: bandName, defaults: defaults) { [weak self] in
+                        self?.phase = "Finding your band…"
+                    }
+                }
+            }
             try connection.start(command, onEvent: { [weak self] event in
                 self?.receive(event)
             }, onEnd: { [weak self] error in
@@ -1008,6 +1264,11 @@ final class BandModel: ObservableObject {
     }
 
     private func connectionEnded(_ failure: Error?, operation: BandOperation) {
+        clearFirmwareCheck()
+        finishUpdateActivity()
+        if recoveryProgress?.busy == true {
+            recoveryProgress = defaults.bool(forKey: pendingInstallKey) ? .unconfirmed : .stopped
+        }
         if modelCaptureStatus.active {
             modelCaptureStatus = .init(phase: .finished, message: "band disconnected",
                 problem: "recording stopped; normal band mode could not be verified")
@@ -1092,24 +1353,24 @@ final class BandModel: ObservableObject {
                 pairRoute = .none
                 return
             }
+            pairRoute = .none
             if isIdentityRejection(failure) {
-                if pairAttempts < 2 {
-                    // One rejection can be a flake; the retry drops the
-                    // stored identity. A second rejection means the band
-                    // needs re-enrolling.
-                    startPairConnect()
-                } else {
-                    startPairEnrollment()
-                }
+                bandRejectsIdentity = true
+                failPair(failure.localizedDescription, at: .find)
             } else {
-                pairRoute = .none
-                failPair(failure.localizedDescription, at: step)
+                failPair(failure.localizedDescription, at: pairReconnectOnly || failure is BandLinkUnavailable ? .ready : step)
             }
         case .enrolling:
             if enrollmentStage == .login { return } // waiting for a sign-in
             if pendingRelogin {
                 pendingRelogin = false
                 enrollmentStage = .login
+                return
+            }
+            if let failure = failure as? BandLinkUnavailable {
+                refreshIdentity()
+                pairRoute = .none
+                failPair(failure.localizedDescription, at: .ready)
                 return
             }
             if let message = enrollmentStage.failedText ?? failure?.localizedDescription {
@@ -1146,7 +1407,10 @@ final class BandModel: ObservableObject {
         }
         connectRejections += 1
         // One legacy-protocol rejection can be a flake; two in a row are not.
-        if connectRejections >= 2 { bandRejectsIdentity = true }
+        if connectRejections >= 2 {
+            bandRejectsIdentity = true
+            wantsConnection = false
+        }
     }
 
     /// A successful connect during a pair run: the band is usable, so the
@@ -1174,7 +1438,9 @@ final class BandModel: ObservableObject {
 
     private func receive(_ event: BandEvent) {
         let now = clock()
+        #if KINESIS_DEV
         MotionLog.shared.record(event)
+        #endif
         switch event.payload {
         case .modelCaptureState(let status):
             modelCaptureStatus = status
@@ -1210,16 +1476,40 @@ final class BandModel: ObservableObject {
             handConfirmed = true
             pendingHand = nil
             handSettingError = nil
+            if previousFirmware != nil && localStatusFailed { readLocalStatus() }
         case .handednessFailure(let message):
             setAirCursorEnabled(false)
             handConfirmed = false
             pendingHand = nil
             handSettingError = message
+        case .recoveryDetails(let details): recoveryDetails = details
+        case .otaReport(let report, let checks):
+            otaReport = report
+            otaChecks = checks
+        case .recovery(let progress):
+            if progress == .committing { defaults.set(true, forKey: pendingInstallKey) }
+            if progress == .restarting {
+                let committingSession = connectionID
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(120))
+                    guard let self, self.connectionID == committingSession, self.recoveryProgress == .restarting else { return }
+                    self.recoveryProgress = .unconfirmed
+                    self.finishUpdateActivity()
+                }
+            }
+            if !progress.busy { finishUpdateActivity() }
+            if recoveryProgress != progress { recoveryProgress = progress }
+        case .firmwareStatus(let result):
+            queryingOTA = false
+            firmwareStatus = result
+            localStatusFailed = result == nil
+        case .activeMode(let status): activeMode = status
         case .preparing: phase = "Preparing…"
         case .systemPairingPending:
             awaitingSystemPairing = true
             phase = "Accept the Bluetooth request…"
         case .connected:
+            diagnoseConnection()
             phase = "Connected"
             retries = 0
             error = nil
@@ -1355,7 +1645,6 @@ final class BandModel: ObservableObject {
             recognizedGesture = gesture
             gestureCount += 1
             totalGestureCount += 1
-            defaults.set(totalGestureCount, forKey: "totalGestureCount")
             guard controlsEnabled, action != .none,
                   gate.allows(eventTime: message.receivedAt, now: now, live: live, trusted: controls.trusted) else {
                 return
@@ -1441,7 +1730,10 @@ final class BandModel: ObservableObject {
         let now = clock()
         if let heartbeat { maxInputGap = max(maxInputGap, now - heartbeat) }
         heartbeat = now
-        if !live { live = true }
+        if !live {
+            live = true
+            if previousFirmware != nil { readLocalStatus() }
+        }
         if phase != "Connected" { phase = "Connected" }
         if automaticStartPending && controls.trusted { toggleControls() }
     }
@@ -1589,7 +1881,6 @@ final class BandModel: ObservableObject {
             recognizedGesture = .tap(message.finger == "index" ? .indexTap : .middleTap)
             gestureCount += 1
             totalGestureCount += 1
-            defaults.set(totalGestureCount, forKey: "totalGestureCount")
         } catch {
             self.error = error.localizedDescription
             pause()
@@ -1939,9 +2230,9 @@ final class BandModel: ObservableObject {
         // off-wrist band legitimately goes quiet and must not reconnect forever.
         if !sensorRecoveryPending {
             let linkSilence = now - (heartbeat ?? started)
-            let linkDead = linkSilence > (heartbeat == nil ? 50 : 8)
+            let linkDead = linkSilence > (recoveryProgress?.busy == true ? 40 : (heartbeat == nil ? 50 : 8))
             var sensorsStalled = false
-            if case .connect = activeOperation, !sensorRecoveryUsed, charging != true, let lastSensorAt {
+            if case .connect = activeOperation, recoveryProgress?.busy != true, !sensorRecoveryUsed, charging != true, let lastSensorAt {
                 sensorsStalled = now - lastSensorAt > 10
             }
             if linkDead || sensorsStalled {

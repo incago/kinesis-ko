@@ -13,10 +13,8 @@ struct ReadingsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("a closer look.").font(KinesisType.title).tracking(-1.2)
-                Spacer()
+        VStack(alignment: .leading, spacing: WorkspaceSize.sectionGap) {
+            PageHeader("a closer look.") {
                 SectionLabel(text: "developer")
             }.reveal(0)
             OpenRow(title: "live EMG", detail: status) {
@@ -29,13 +27,16 @@ struct ReadingsPage: View {
                 Readout(symbol: "speedometer", value: String(format: "%.0f", model.rawEMGSampleRate), label: "samples / sec / channel")
                 Readout(symbol: "externaldrive", value: String(format: "%.1f kB/s", model.rawEMGByteRate / 1_000), label: "payload rate")
                 Spacer(minLength: 0)
+                #if KINESIS_DEV
                 if model.rawRecordingURL != nil {
                     Button("stop recording") { model.stopRawRecording() }.buttonStyle(KinesisButtonStyle())
                 } else {
                     Button("record…", action: chooseCaptureFile).buttonStyle(KinesisButtonStyle())
                         .disabled(!model.rawEMGActive || !model.live)
                 }
+                #endif
             }.reveal(3)
+            #if KINESIS_DEV
             if let url = model.rawRecordingURL {
                 Text("recording \(model.rawRecordedFrames.formatted()) batches · \(url.lastPathComponent)")
                     .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
@@ -43,6 +44,9 @@ struct ReadingsPage: View {
                 Text("records the original sensor payloads as JSONL. values are ADC counts, not calibrated voltage.")
                     .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
             }
+            #else
+            Text("live only · sensor data is not saved.").font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
+            #endif
             MotionReadingsView(motion: model.motion, live: model.live).padding(.top, 10).reveal(4)
         }
         .onAppear { model.setReadingsVisible(true) }
@@ -77,7 +81,13 @@ private struct EMGTraceView: View {
             HStack {
                 SectionLabel(text: "eight channels")
                 Spacer()
-                Text(readings.configuration.map { "\($0.sampleRate) Hz configured · \($0.adcBits)-bit" } ?? "awaiting configuration")
+                Group {
+                    if let config = readings.configuration {
+                        Text("\(Int(config.sampleRate)) Hz configured · \(Int(config.adcBits))-bit")
+                    } else {
+                        Text("awaiting configuration")
+                    }
+                }
                     .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
             }
             Canvas { context, size in
@@ -127,7 +137,11 @@ private struct EMGTraceView: View {
             HStack {
                 Text("auto scale \(Int(range.lowerBound))–\(Int(range.upperBound)) ADC")
                 Spacer()
-                Text("\(readings.missingBatches) batch gaps · \(active ? "1 s of sensor time" : "paused")")
+                if active {
+                    Text("\(readings.missingBatches) batch gaps · 1 s of sensor time")
+                } else {
+                    Text("\(readings.missingBatches) batch gaps · paused")
+                }
             }.font(KinesisType.micro).monospacedDigit().foregroundStyle(KinesisStyle.secondary)
             if readings.invalidFrames > 0 {
                 Text("\(readings.invalidFrames) invalid batches excluded from the graph.")
@@ -137,7 +151,7 @@ private struct EMGTraceView: View {
     }
 
     private func emptyLabel(_ text: String) -> some View {
-        Text(text).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+        Text(LocalizedStringKey(text)).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
             .multilineTextAlignment(.center).padding(16).background(KinesisStyle.paper.opacity(0.94), in: RoundedRectangle(cornerRadius: 8))
     }
 }

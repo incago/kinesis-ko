@@ -37,7 +37,7 @@ import KinesisCore
         batches.removeAll(keepingCapacity: true)
         lastSequence = nil
         lastTimestamp = nil
-        issue = configuration.isSupported ? nil : "this EMG format isn't supported yet. raw recording is still available."
+        issue = configuration.isSupported ? nil : "this EMG format isn't supported yet."
         revision += 1
     }
 

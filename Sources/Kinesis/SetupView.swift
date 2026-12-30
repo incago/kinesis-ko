@@ -38,8 +38,8 @@ struct SetupView: View {
                     PairBandControl(model: model, layout: .centered, idleHeadline: "your mac. in good hands.")
                 } else {
                     VStack(spacing: 12) {
-                        Text(headline).font(.system(size: 36)).tracking(-1.4).multilineTextAlignment(.center)
-                        Text(detail).font(.system(size: 14)).foregroundStyle(KinesisStyle.secondary)
+                        Text(LocalizedStringKey(headline)).font(.system(size: 36)).tracking(-1.4).multilineTextAlignment(.center)
+                        Text(LocalizedStringKey(detail)).font(.system(size: 14)).foregroundStyle(KinesisStyle.secondary)
                             .lineSpacing(5).multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 470)
                         controls.padding(.top, 14)
@@ -120,6 +120,7 @@ struct SetupView: View {
                     Text("kinesis").font(.system(size: 19, weight: .medium, design: .rounded)).tracking(-0.6)
                 }
                 Spacer()
+                LanguageMenu().foregroundStyle(KinesisStyle.secondary)
                 AppearanceMenu(compact: true).foregroundStyle(KinesisStyle.secondary).padding(.trailing, 16)
                 Button("set up later") { model.finishSetup() }
                     .font(KinesisType.caption).buttonStyle(.plain).foregroundStyle(KinesisStyle.secondary)
@@ -136,7 +137,7 @@ struct SetupView: View {
             }
             Spacer()
             if let skip = skipTitle {
-                Button(skip) { if step == 3 { model.finishSetup() } else { advance(to: step + 1) } }
+                Button(LocalizedStringKey(skip)) { if step == 3 { model.finishSetup() } else { advance(to: step + 1) } }
                     .buttonStyle(.plain).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
                     .padding(.trailing, 12)
             }
@@ -144,7 +145,7 @@ struct SetupView: View {
                 if step == 3 { model.finishSetup(enableControls: true) } else { advance(to: step + 1) }
             } label: {
                 HStack(spacing: 22) {
-                    Text(step == 3 ? "let’s go" : "continue")
+                    Text(LocalizedStringKey(step == 3 ? "let’s go" : "continue"))
                     Image(systemName: "arrow.right")
                 }
             }.buttonStyle(KinesisButtonStyle(prominent: true))
@@ -209,7 +210,7 @@ struct SetupView: View {
                 HStack(spacing: 8) {
                     Image(systemName: received.isEmpty ? preview.symbol : "checkmark.circle.fill")
                         .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                    Text(received.isEmpty ? "swipe \(preview.rawValue)" : received).contentTransition(.opacity)
+                    Text(LocalizedStringKey(received.isEmpty ? "swipe \(preview.rawValue)" : received)).contentTransition(.opacity)
                 }.font(KinesisType.label)
                     .foregroundStyle(received.isEmpty ? KinesisStyle.secondary : KinesisStyle.accent)
                     .padding(.bottom, 34)
@@ -239,7 +240,7 @@ struct SetupView: View {
                          selection: model.pendingHand ?? model.bandHand,
                          select: { model.selectHand($0) }, label: "Band hand")
                     .disabled(!model.canChangeHand)
-                Text(model.handSettingStatus).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+                Text(LocalizedStringKey(model.handSettingStatus)).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
                     .contentTransition(.opacity)
             }
         case 1:
@@ -263,12 +264,12 @@ struct SetupView: View {
                             .accessibilityLabel("Preview swipe \(direction.rawValue)\(swipes.contains(direction) ? ", received" : "")")
                     }
                 }
-                Text(!model.live ? "preview only. pair your band to try it live." : swipes.isEmpty ? (!hasReceivedGesture ? "controls are paused while you try this." : "taps are coming through too. try a thumb swipe next.") : "got it. that one came from your band.")
+                Text(LocalizedStringKey(!model.live ? "preview only. pair your band to try it live." : swipes.isEmpty ? (!hasReceivedGesture ? "controls are paused while you try this." : "taps are coming through too. try a thumb swipe next.") : "got it. that one came from your band."))
                     .font(KinesisType.caption).foregroundStyle(swipes.isEmpty ? KinesisStyle.secondary : KinesisStyle.green)
                     .contentTransition(.opacity)
             }
         case 2:
-            Text(completedTurn ? "got it. you’re getting the hang of this." : !model.live ? "pair your band to try the dial." : model.dialEngaged ? "keep holding the pinch as you turn." : "controls are paused. try the practice dial.")
+            Text(LocalizedStringKey(completedTurn ? "got it. you’re getting the hang of this." : !model.live ? "pair your band to try the dial." : model.dialEngaged ? "keep holding the pinch as you turn." : "controls are paused. try the practice dial."))
                 .font(KinesisType.caption).foregroundStyle(completedTurn ? KinesisStyle.green : KinesisStyle.secondary)
                 .contentTransition(.opacity)
         default:
@@ -293,9 +294,9 @@ struct SetupView: View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Image(systemName: symbol).font(.system(size: 14)).frame(width: 22).foregroundStyle(KinesisStyle.secondary)
-                Text(title).font(.system(size: 15))
+                Text(LocalizedStringKey(title)).font(.system(size: 15))
                 Spacer()
-                Text(detail).font(KinesisType.body).foregroundStyle(KinesisStyle.secondary)
+                Text(LocalizedStringKey(detail)).font(KinesisType.body).foregroundStyle(KinesisStyle.secondary)
             }.padding(.vertical, 14)
             if !last { Rectangle().fill(KinesisStyle.line).frame(height: 1) }
         }

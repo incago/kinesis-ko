@@ -2,9 +2,31 @@ import AppKit
 import SwiftUI
 import KinesisCore
 
+enum WorkspaceSize {
+    static let minimum = CGSize(width: 890, height: 630)
+    static let standard = CGSize(width: 970, height: 690)
+    static let maximum = CGSize(width: 1080, height: 790)
+    static let sidebar: CGFloat = 230
+    // One centerline, 23 pt below the title bar, including pages with a language picker.
+    static let headerHeight: CGFloat = 40
+    static let headerInset: CGFloat = 3
+    static let sectionGap: CGFloat = 18
+}
+
 enum AppPage: String, CaseIterable, Identifiable {
     case overview, gestures, band, readings, cursor, write
     var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .overview: "house"
+        case .gestures: "hand.tap"
+        case .band: "applewatch.side.right"
+        case .readings: "waveform.path.ecg"
+        case .cursor: "cursorarrow.motionlines"
+        case .write: "pencil.and.scribble"
+        }
+    }
 
     /// Pages only developer mode shows.
     var developer: Bool { self == .readings || self == .cursor || self == .write }
@@ -38,13 +60,13 @@ struct MainView: View {
                 SetupView(model: model)
             } else {
                 HStack(spacing: 0) {
-                    BandPane(model: model, openBandPage: { open(.band) })
-                    VStack(alignment: .leading, spacing: 0) {
-                        topBar
+                    BandPane(model: model, page: $page)
+                    Divider()
+                    GeometryReader { viewport in
                         if scrolls {
-                            ScrollView { content }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
+                            ScrollView { content(in: viewport.size) }.scrollBounceBehavior(.basedOnSize).id(page)
                         } else {
-                            content.frame(maxHeight: .infinity, alignment: .top)
+                            content(in: viewport.size).fixedSize(horizontal: false, vertical: true).clipped()
                         }
                     }
                 }
@@ -56,7 +78,8 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .kinesisOpenPage)) { note in
             if let raw = note.object as? String, let next = AppPage(rawValue: raw) { open(next) }
         }
-        .frame(minWidth: 920, minHeight: 660)
+        .frame(minWidth: WorkspaceSize.minimum.width, maxWidth: WorkspaceSize.maximum.width,
+               minHeight: WorkspaceSize.minimum.height, maxHeight: WorkspaceSize.maximum.height)
         .background(Field())
         .foregroundStyle(KinesisStyle.ink)
         .tint(KinesisStyle.ink)
@@ -70,38 +93,25 @@ struct MainView: View {
         }
     }
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 22) {
+    private func content(in size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
             // First, where it is seen without scrolling, even in the smallest window.
             if let error = model.error { ErrorNote(text: error).transition(.opacity.combined(with: .offset(y: -6))) }
             Group {
                 switch page {
-                case .overview: OverviewPage(model: model)
+                case .overview: OverviewPage(model: model, viewport: size)
                 case .gestures: GesturesPage(model: model)
                 case .band: BandPage(model: model)
                 case .readings: ReadingsPage(model: model)
                 case .cursor: CursorPage(model: model)
-                case .write: WritePage(model: model)
+                case .write: WritePage(model: model, viewportHeight: size.height)
                 }
             // The old page leaves at once. The new one arrives part by part, from the top.
             }.id(page).transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
         }
         .animation(reduceMotion ? nil : KinesisMotion.settle, value: model.error)
-        .frame(maxWidth: 760, alignment: .leading)
-        .padding(.horizontal, 38).padding(.top, 22).padding(.bottom, 30)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 6) {
-            TextTabs(options: AppPage.allCases.filter { !$0.developer || model.developerMode }.map { Choice($0, $0.rawValue) }, selection: $page)
-            Spacer()
-            AppearanceMenu(compact: true).foregroundStyle(KinesisStyle.secondary)
-            Button { model.beginSetup() } label: {
-                Image(systemName: "arrow.counterclockwise").font(.system(size: 14))
-            }.buttonStyle(KinesisIconStyle(winds: true)).foregroundStyle(KinesisStyle.secondary)
-                .help("run quick setup again").accessibilityLabel("Quick setup")
-        }.padding(.leading, 38).padding(.trailing, 30).padding(.top, 36)
+        .padding(.horizontal, 32).padding(.top, WorkspaceSize.headerInset).padding(.bottom, 24)
     }
 
     private func open(_ next: AppPage) {
@@ -112,7 +122,7 @@ struct MainView: View {
 struct ErrorNote: View {
     let text: String
     var body: some View {
-        Label(text, systemImage: "exclamationmark.circle")
+        Label(LocalizedStringKey(text), systemImage: "exclamationmark.circle")
             .font(KinesisType.caption).foregroundStyle(KinesisStyle.warning)
             .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }

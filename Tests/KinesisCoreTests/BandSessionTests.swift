@@ -48,7 +48,7 @@ private struct Peer {
     var datax = DataXReceiver()
     var startup: [DataXFrame] = []
 
-    init(completeSetup: Bool = true, rawEMG: Bool = false) throws {
+    init(completeSetup: Bool = true, rawEMG: Bool = false, reportedScheme: UInt64 = 3) throws {
         session = try BandSession(rawEMG: rawEMG)
         let request = try session.request()
         #expect(request.prefix(12) == Data(hex: "806280018100000502000001"))
@@ -59,7 +59,7 @@ private struct Peer {
         let peerRequest = try BandWire.frame(channel: 0x8001, words: [0x81000005, 0x02000001], payload:
             BandWire.field(1, point) + BandWire.field(2, challenge) + BandWire.field(3, 0) + BandWire.field(4, 3))
         let peerEnable = try BandWire.frame(channel: 1, words: [0x02000002], payload:
-            BandWire.field(1, point) + BandWire.field(2, seed) + BandWire.field(3, iv) + BandWire.field(4, 42) + BandWire.field(5, 3))
+            BandWire.field(1, point) + BandWire.field(2, seed) + BandWire.field(3, iv) + BandWire.field(4, 42) + BandWire.field(5, reportedScheme))
         var output = Data()
         for byte in peerRequest + peerEnable {
             let result = try session.feed(Data([byte]), at: 100)
@@ -165,7 +165,7 @@ private struct Peer {
     #expect(wrongID.requests.isEmpty)
     let accepted = try peer.exchange(channel: 3, kind: 0x02000315,
         payload: BandWire.field(1, 1) + BandWire.field(2, 1) + BandWire.field(4, Data()), now: 7)
-    #expect(accepted.requests.map(\.channel) == [0x8005, 0x8005, 0x8006])
+    #expect(accepted.requests.map(\.channel) == [0x8005, 0x8005, 0x8006, 0x8006])
     #expect(accepted.events.isEmpty && !peer.session.streamsEnabled)
     let repeatedLink = try peer.exchange(channel: 0x8001, kind: 0x02001000, payload: ready, now: 7)
     let repeatedDevice = try peer.exchange(channel: 3, kind: 0x02000315,
@@ -200,7 +200,7 @@ func startupIgnoresInputUntilDeviceInfoSucceeds(linkReady: Bool) throws {
     }
     let device = try peer.exchange(channel: 3, kind: 0x02000315,
         payload: BandWire.field(1, 1) + BandWire.field(2, 1) + BandWire.field(4, Data()))
-    #expect(device.requests.map(\.channel) == [0x8005, 0x8005, 0x8006])
+    #expect(device.requests.map(\.channel) == [0x8005, 0x8005, 0x8006, 0x8006])
     let enabled = try peer.exchange(channel: 5, kind: 0x02000315,
         payload: BandWire.field(1, 3) + BandWire.field(2, 1) + BandWire.field(5, flags))
     #expect(enabled.events.contains { if case .connected = $0.payload { true } else { false } })
@@ -264,7 +264,7 @@ func nativeHandSelectionWritesOnlyHandednessAndChecksAnIndependentReadback(selec
     var peer = try Peer()
     let initial: UInt64 = selected == .left ? 0 : 1
     let desired: UInt64 = selected == .left ? 1 : 0
-    let query = try #require(peer.startup.last)
+    let query = try #require(peer.startup.dropLast().last)
     #expect(query.channel == 0x8006)
     #expect(query.words == [0x8100ce56, 0x02000314])
     #expect(query.payload == Data(hex: "08012a00"))
@@ -333,7 +333,7 @@ func nativeHandSelectionWritesOnlyHandednessAndChecksAnIndependentReadback(selec
 
 @Test func nativeHandshakeSubscribesAndStopsTheSameStreamsOnTheSameChannel() throws {
     var peer = try Peer()
-    #expect(peer.startup.map(\.channel) == [0x8002, 0x8001, 0x8003, 0x8005, 0x8005, 0x8006])
+    #expect(peer.startup.map(\.channel) == [0x8002, 0x8001, 0x8003, 0x8005, 0x8005, 0x8006, 0x8006])
     #expect(peer.startup[0].words == [0x81000024, 0x02003000])
     #expect(peer.startup[1].words == [0x02001000])
     let end = try ProtoFields(peer.startup[1].payload)
@@ -930,4 +930,101 @@ private func motionConfirmations(_ events: [BandEvent]) -> [(MotionStreams, Bool
     let flags = try ProtoFields(ProtoFields(update.payload).bytes(4))
     for flag in [3, 4, 22, 23] { #expect(try flags.integer(flag) == 1) }
     #expect(try flags.integer(6) == 0 && flags.integer(8) == 0)
+}
+
+@Test func activeModeIsRequestedOnceWithoutChangingHandOrBlockingInput() throws {
+    for expected in [ActiveModeStatus.confirmed, .acknowledged, .rejected, .unanswered] {
+        var peer = try Peer()
+        let activation = try #require(peer.startup.last)
+        #expect(activation.channel == 0x8006 && activation.words.isEmpty)
+        #expect(activation.payload == Data(hex: "088080402a023002"))
+        #expect(peer.startup.filter { $0.payload == activation.payload }.count == 1)
+        let response = BandWire.field(1, 1 << 20) + BandWire.field(2, 1)
+        let state = expected == .acknowledged ? Data() : BandWire.field(6, BandWire.field(6, expected == .rejected ? 1 : 2))
+        let events: [BandEvent]
+        if expected == .unanswered {
+            _ = try peer.handReply(id: 1, value: 0)
+            events = peer.session.tick(at: 106)
+        } else {
+            events = try peer.exchange(channel: 6, kind: 0x02000315, payload: response + state, now: 1).events
+            _ = try peer.handReply(id: 1, value: 0)
+        }
+        #expect(events.contains { if case .activeMode(let status) = $0.payload { status == expected } else { false } })
+        #expect(peer.session.hand == .right)
+        let repeated = try peer.exchange(channel: 6, kind: 0x02000315, payload: response + state, now: 7)
+        #expect(repeated.events.isEmpty && repeated.requests.isEmpty)
+        let messages = try peer.gesture(8, finger: 1, now: 8)
+        #expect(messages.contains { if case .gesture = $0.payload { true } else { false } })
+    }
+}
+
+@Test func firmwareQueryIsReadOnlyAndKeepsGestureSubscription() throws {
+    var peer = try Peer()
+    _ = try peer.handReply(id: 1, value: 0)
+    _ = try peer.send(kind: 0x02000315, payload: BandWire.field(1, 3) + BandWire.field(2, 1)
+        + BandWire.field(5, BandWire.field(3, 1) + BandWire.field(6, 1) + BandWire.field(8, 1)), now: 1)
+    let session = peer.session
+    let requests = try peer.requests(session.queryFirmwareStatus(at: 102))
+    #expect(requests.count == 1)
+    let request = try #require(requests.first)
+    #expect(request.channel == 0x8006 && request.words.isEmpty)
+    let id = try ProtoFields(request.payload).requiredInteger(1)
+    #expect(request.payload == BandWire.field(1, id) + Data(hex: "3a020a00"))
+    #expect(throws: BandProtocolError.self) { try session.queryFirmwareStatus(at: 103) }
+    var body = BandWire.field(4, 1)
+    for i in 0...2 {
+        body += BandWire.field(5, (i == 0 ? Data() : BandWire.field(1, UInt64(i))) + BandWire.field(2, UInt64(100+i)))
+    }
+    let response = BandWire.field(1,id) + BandWire.field(2,1) + BandWire.field(8, BandWire.field(2,body))
+    let result = try peer.exchange(channel: 6, kind: 0x02000315, payload: response, now: 3)
+    let status = try #require(result.events.compactMap { event -> FirmwareStatus? in
+        if case .firmwareStatus(let status) = event.payload { return status }
+        return nil
+    }.first)
+    #expect(status.state == 1 && status.device == 0)
+    #expect(status.active == 100 && status.staged == 101 && status.model == 102)
+    #expect(result.requests.isEmpty)
+    _ = try session.queryFirmwareStatus(at: 104)
+    #expect(session.tick(at: 110).contains { if case .firmwareStatus(nil) = $0.payload { true } else { false } })
+    #expect(session.streamsEnabled && session.hand == .right)
+}
+
+@Test func firmwareInventoryRedactsSerial() throws {
+    let device = BandWire.field(2, Data("abc+".utf8)) + BandWire.field(3, Data("120".utf8))
+        + BandWire.field(6, Data("TEST123".utf8)) + BandWire.field(10, Data("cc_a".utf8)) + BandWire.field(10, Data("hw_b".utf8))
+    let info = try #require(try FirmwareDevice.find(ProtoFields(BandWire.field(4, device))))
+    #expect(info.software == "120" && info.handwriting == true)
+    #expect(!String(reflecting: info).contains("TEST123"))
+}
+
+@Test func startupModelInventorySeparatesActiveFromAvailable() throws {
+    let base = BandWire.field(2, Data("abc+".utf8)) + BandWire.field(3, Data("770435744".utf8))
+        + BandWire.field(6, Data("TEST123".utf8))
+    let active = BandWire.field(5, Data("ia_od_test".utf8))
+    let pair = BandWire.field(10, Data("cc_od_test".utf8)) + BandWire.field(10, Data("ia_od_test".utf8))
+    func parse(_ body: Data) throws -> FirmwareDevice {
+        try #require(try FirmwareDevice.find(ProtoFields(BandWire.field(3, base + body))))
+    }
+    let device = try parse(active + pair)
+    #expect(device.startupModelID == "ia_od_test")
+    #expect(device.modelIDs == ["cc_od_test", "ia_od_test"])
+    #expect(device.handwriting == false)
+    let full = try parse(active + pair + BandWire.field(10, Data("hw_example".utf8)))
+    #expect(full.modelIDs.count == 3 && full.handwriting == true)
+    #expect(!String(reflecting: full).contains("hw_example"))
+    #expect(try parse(Data()).handwriting == nil)
+    #expect(try parse(BandWire.field(5, Data("hw_test".utf8))).handwriting == true)
+    let bad = try parse(pair + BandWire.field(10, 7) + BandWire.field(10, Data([0, 255]))
+                        + BandWire.field(5, Data("TEST123".utf8)))
+    #expect(bad.handwriting == nil && bad.incompleteInventory)
+    #expect(bad.startupModelID == nil && bad.modelIDs == device.modelIDs)
+}
+
+@Test func setupRejectsUnnegotiatedScheme() throws {
+    do {
+        _ = try Peer(reportedScheme: 26)
+        Issue.record("Unexpected setup response accepted")
+    } catch let error as BandProtocolError {
+        #expect(error.message == "Band setup scheme mismatch (expected 3, received 26)")
+    }
 }

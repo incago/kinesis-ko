@@ -19,6 +19,11 @@ enum BandOperation {
 
 @MainActor
 protocol BandConnection: AnyObject {
+    var firmwareDevice: FirmwareDevice? { get }
+    func beginUpdate(_ action: InstallAction, expected: FirmwareStatus, package: VerifiedUpdate, wrapped: Data?) throws
+    func recoverTransfer(status: FirmwareStatus, file: RecoveryFile?) throws
+    func verifyFiles(_ status: FirmwareStatus, modelOnly: Bool) throws
+    func queryFirmwareStatus() throws
     func setRawEMGEnabled(_ enabled: Bool) throws
     func start(_ operation: BandOperation, onEvent: @escaping (BandEvent) -> Void,
                onEnd: @escaping (Error?) -> Void) throws
@@ -34,6 +39,11 @@ protocol BandConnection: AnyObject {
 }
 
 extension BandConnection {
+    var firmwareDevice: FirmwareDevice? { nil }
+    func beginUpdate(_ action: InstallAction, expected: FirmwareStatus, package: VerifiedUpdate, wrapped: Data?) throws { throw KinesisError(message: "Update unavailable") }
+    func recoverTransfer(status: FirmwareStatus, file: RecoveryFile?) throws { throw KinesisError(message: "Recovery unavailable") }
+    func verifyFiles(_ status: FirmwareStatus, modelOnly: Bool) throws { throw KinesisError(message: "Verification unavailable") }
+    func queryFirmwareStatus() throws { throw KinesisError(message: "OTA unavailable") }
     func recoverNormalModelMode() throws {
         throw KinesisError(message: "This connection does not support band model recovery")
     }
@@ -54,6 +64,27 @@ extension BandConnection {
 @MainActor
 final class NativeBandConnection: NSObject, BandConnection,
     @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate, @preconcurrency StreamDelegate {
+    // The transport address may rotate independently of the existing enrollment.
+    // Never change the keychain account or start a new ownership ceremony here.
+    var reconnect: BandReconnect?
+    private var searching: (() -> Void)?
+    private var candidates: [UUID: CBPeripheral] = [:]
+    func prepareReconnect(account: String, name: String, defaults: UserDefaults, searching: @escaping () -> Void) {
+        let manual = alternate?.identity == account ? alternate?.transport : nil
+        reconnect = BandReconnect(account: account, name: name, defaults: defaults, now: now, manual: manual)
+        self.searching = searching
+    }
+    private var alternate: (identity: String, transport: UUID)?
+    func useDiscoveredPeripheral(_ target: UUID, for identity: String) {
+        guard onEnd == nil else { return }
+        alternate = (identity, target)
+    }
+    private func transportID(_ address: String) -> UUID? {
+        if let reconnect, reconnect.account == address { return reconnect.target }
+        if let alternate, alternate.identity == address { return alternate.transport }
+        return UUID(uuidString: address)
+    }
+
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var channel: CBL2CAPChannel?
@@ -87,10 +118,9 @@ final class NativeBandConnection: NSObject, BandConnection,
     private var stage = "idle"
     private var inputReadStartedAt: Double?
     private var systemPairingNoted = false
-    private var identityRejected: Set<String> = []
     private var lease: Int32 = -1
     private var activity: NSObjectProtocol?
-    private let log = Logger(subsystem: "local.callbacked.kinesis", category: "bluetooth")
+    private let log = Logger(.disabled)
     private let serviceID = CBUUID(string: "FEB8")
     private let psmID = CBUUID(string: "2D41DA7C-82B6-42AA-B34E-E2E01DF8CC1A")
     private let batteryServiceID = CBUUID(string: "180F")
@@ -116,6 +146,12 @@ final class NativeBandConnection: NSObject, BandConnection,
             throw KinesisError(message: "Another Kinesis connection is active")
         }
         lease = descriptor
+        if let route = alternate {
+            switch operation {
+            case .connect(let account) where route.identity == account: break
+            default: alternate = nil
+            }
+        }
         self.operation = operation
         stopping = false
         stopAfterModelCapture = false
@@ -216,6 +252,31 @@ final class NativeBandConnection: NSObject, BandConnection,
         }
     }
 
+    func beginUpdate(_ action: InstallAction, expected: FirmwareStatus, package: VerifiedUpdate, wrapped: Data?) throws {
+        guard let session, !stopping, !disconnecting else { throw KinesisError(message: "Disconnected") }
+        outgoing.append(try session.beginUpdate(action, expected: expected, package: package, wrapped: wrapped, at: now))
+        do { try flushOutput() } catch { fail(error); throw error }
+    }
+
+    func recoverTransfer(status: FirmwareStatus, file: RecoveryFile?) throws {
+        guard let session, !stopping, !disconnecting else { throw KinesisError(message: "Disconnected") }
+        outgoing.append(try session.recoverTransfer(status: status, file: file, at: now))
+        try flushOutput()
+    }
+
+    func verifyFiles(_ status: FirmwareStatus, modelOnly: Bool) throws {
+        guard let session, !stopping, !disconnecting else { throw KinesisError(message: "Disconnected") }
+        outgoing.append(try session.verifyFiles(status: status, modelOnly: modelOnly, at: now))
+        try flushOutput()
+    }
+
+    var firmwareDevice: FirmwareDevice? { session?.firmwareDevice }
+    func queryFirmwareStatus() throws {
+        guard let session, !stopping, !disconnecting else { throw KinesisError(message: "Disconnected") }
+        outgoing.append(try session.queryFirmwareStatus(at: now))
+        try flushOutput()
+    }
+
     func setHandedness(_ hand: BandHand) throws {
         guard let session, !stopping, !disconnecting else {
             throw KinesisError(message: "Connect the band before choosing a hand.")
@@ -283,6 +344,10 @@ final class NativeBandConnection: NSObject, BandConnection,
             return
         }
         guard !disconnecting else { return }
+        if !stopping, reconnect?.canSearch == true, stage == "connecting" || stage == "scanning" {
+            checkRoute()
+            guard onEnd != nil, !disconnecting else { return }
+        }
         if !stopping, !systemPairingNoted, let started = inputReadStartedAt, now - started >= 1.5 {
             // This read answers in milliseconds on a bonded link. A slow one means
             // macOS is pairing, which waits on a request the user has to accept.
@@ -336,6 +401,28 @@ final class NativeBandConnection: NSObject, BandConnection,
         }
     }
 
+    // Keep the original attempt alive while collecting all exact-name matches.
+    private func checkRoute(failed: Bool = false) {
+        guard let central, central.state == .poweredOn, !stopping, !disconnecting else { return }
+        switch reconnect?.advance(at: now, failed: failed) {
+        case .search:
+            searching?()
+            central.stopScan()
+            central.scanForPeripherals(withServices: nil)
+        case .replace(let id):
+            guard let next = candidates[id] else { return }
+            let old = peripheral
+            peripheral = nil
+            if let old { central.cancelPeripheralConnection(old) }
+            connect(next)
+        case .ambiguous:
+            fail(KinesisError(message: "같은 이름의 밴드가 여러 대입니다. 본인 밴드만 가까이 두세요."))
+        case .noMatch:
+            fail(KinesisError(message: "밴드를 찾지 못했습니다. 가까이 두세요."))
+        case .wait, nil: break
+        }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central === self.central, !disconnecting else { return }
         guard central.state == .poweredOn else {
@@ -349,7 +436,7 @@ final class NativeBandConnection: NSObject, BandConnection,
             return
         }
         guard peripheral == nil else { return }
-        if case .connect(let address) = operation, let identifier = UUID(uuidString: address),
+        if case .connect(let address) = operation, let identifier = transportID(address),
            let known = central.retrievePeripherals(withIdentifiers: [identifier]).first {
             connect(known)
         } else if case .enroll(let address) = operation, let address, let identifier = UUID(uuidString: address),
@@ -372,7 +459,11 @@ final class NativeBandConnection: NSObject, BandConnection,
                 discovered[peripheral.identifier] = BandDevice(address: peripheral.identifier.uuidString, name: name, rssi: RSSI.intValue)
             }
         case .connect(let address):
-            if peripheral.identifier == UUID(uuidString: address), self.peripheral == nil { connect(peripheral) }
+            if let expected = reconnect?.name, name.caseInsensitiveCompare(expected) == .orderedSame {
+                candidates[peripheral.identifier] = peripheral
+                reconnect?.found(peripheral.identifier, name: name)
+            }
+            if peripheral.identifier == transportID(address), self.peripheral == nil { connect(peripheral) }
         case .enroll(let address):
             guard self.peripheral == nil else { return }
             if let address {
@@ -393,6 +484,7 @@ final class NativeBandConnection: NSObject, BandConnection,
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard central === self.central, peripheral === self.peripheral, !stopping, !disconnecting else { return }
+        central.stopScan()
         log.notice("Native Bluetooth connected")
         stage = "discovering services"
         emit(BandEvent(.preparing))
@@ -402,6 +494,12 @@ final class NativeBandConnection: NSObject, BandConnection,
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard central === self.central, peripheral === self.peripheral else { return }
+        if !stopping, !disconnecting, reconnect?.canSearch == true {
+            self.peripheral = nil
+            stage = "scanning"
+            checkRoute(failed: true)
+            return
+        }
         fail(error ?? KinesisError(message: "Could not connect to the band"))
     }
 
@@ -461,12 +559,21 @@ final class NativeBandConnection: NSObject, BandConnection,
             log.error("Input channel read failed: \(native.domain, privacy: .public) \(native.code, privacy: .public)")
             fail(Self.explainingPairing(error)); return
         }
-        guard characteristic.uuid == psmID, let bytes = characteristic.value, bytes == Data([255, 0]) else {
+        // The characteristic holds the input channel's L2CAP PSM as a little-endian u16:
+        // 255 on older firmware, 129 on newer.
+        guard characteristic.uuid == psmID, let bytes = characteristic.value,
+              let psm = Self.inputPSM(bytes) else {
             fail(KinesisError(message: "Unsupported band input channel")); return
         }
-        log.info("Opening native L2CAP channel")
+        log.notice("Opening native L2CAP channel \(psm, privacy: .public)")
         stage = "opening input channel"
-        peripheral.openL2CAPChannel(255)
+        peripheral.openL2CAPChannel(psm)
+    }
+
+    nonisolated static func inputPSM(_ bytes: Data) -> UInt16? {
+        guard bytes.count == 2 else { return nil }
+        let psm = UInt16(bytes[bytes.startIndex]) | UInt16(bytes[bytes.startIndex + 1]) << 8
+        return psm == 0 ? nil : psm
     }
 
     func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
@@ -479,20 +586,29 @@ final class NativeBandConnection: NSObject, BandConnection,
             let identifier = peripheral.identifier.uuidString
             let session: BandSession
             if case .enroll = operation {
-                // A fresh ceremony replaces the ownership record, so past
-                // identity rejections no longer apply to the adopted key.
-                identityRejected.remove(identifier)
+                guard BandIdentity.canEnrollNewIdentity(identifier) else {
+                    throw KinesisError(message: "Existing pairing protected. Check Keychain access.")
+                }
                 // A pairing-mode band runs the ownership ceremony with a fresh
                 // app identity; the enrolled startup takes over after it.
                 log.notice("Starting band ownership ceremony")
                 session = try BandSession(ceremony: OwnershipCeremony(bandID: identifier), rawEMG: rawEMGMode, motion: motionMode)
             } else {
-                // A stored identity authenticates enrolled bands; a band that
-                // rejected the identity falls back to the legacy startup.
-                let enrollment = identityRejected.contains(identifier) ? nil : BandIdentity.enrollment(for: identifier)
+                // Retry with the existing key. Never silently drop it after a rejection.
+                guard case .connect(let account) = operation, peripheral.identifier == transportID(account) else {
+                    throw KinesisError(message: "Unexpected Bluetooth device")
+                }
+                let enrollment = BandIdentity.enrollment(for: account)
+                // Use the same enrolled identity as regular reconnect, including the
+                // peer key when supplied by Meta. No anonymous startup for aliases.
+                if enrollment == nil && (UUID(uuidString: account) != peripheral.identifier || !BandIdentity.canEnrollNewIdentity(account)) {
+                    throw KinesisError(message: "Saved identity unavailable. Check Keychain access.")
+                }
                 if enrollment != nil { log.notice("Authenticating with the stored band identity") }
                 session = try BandSession(enrollment: enrollment, rawEMG: rawEMGMode, motion: motionMode)
             }
+            // Exclude time waiting for macOS Keychain approval from the stream timeout.
+            deadline = now + 30
             self.session = session
             self.channel = channel
             outgoing = try session.request()
@@ -547,6 +663,10 @@ final class NativeBandConnection: NSObject, BandConnection,
         for event in result.events {
             if case .dataSeen = event.payload { lastSensorReadAt = time }
             if case .connected = event.payload {
+                if !stopping, !disconnecting, let peripheral {
+                    reconnect?.remember(peripheral.identifier, trusted: session.enrolledTrustAccepted,
+                                        inputReady: session.authenticatedPackets > 0)
+                }
                 deadline = .infinity
                 stage = "receiving input"
                 log.notice("Native band input subscription ready")
@@ -576,10 +696,6 @@ final class NativeBandConnection: NSObject, BandConnection,
 
     private func fail(_ error: Error) {
         guard onEnd != nil, !disconnecting else { return }
-        if error is BandIdentityMismatchError, let peripheral {
-            identityRejected.insert(peripheral.identifier.uuidString)
-            log.notice("Stored band identity rejected; reconnecting without it")
-        }
         recordFailure(error)
         disconnect()
     }
@@ -588,7 +704,7 @@ final class NativeBandConnection: NSObject, BandConnection,
     /// pairing request, and then dropped the pairing because the band's old entry was still in
     /// its list ("already paired, with a different irk. Unpair first"). No app can remove that
     /// entry. The advice stays a suggestion, because one sighting is not a rule.
-    static let stalePairingAdvice = "macOS couldn't finish pairing with your band. If the band has an old entry under System Settings › Bluetooth, forget it there and pair again."
+    static let stalePairingAdvice = "macOS couldn't finish pairing with your band. Check System Settings › Bluetooth. Keep the saved pairing and reconnect."
     static let bluetoothSettings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!
 
     /// CoreBluetooth reports a system pairing that went wrong as an ATT security error. The
@@ -657,6 +773,10 @@ final class NativeBandConnection: NSObject, BandConnection,
         session = nil
         outgoing.removeAll()
         operation = nil
+        reconnect = nil
+        searching = nil
+        alternate = nil
+        candidates.removeAll()
         stage = "idle"
         inputReadStartedAt = nil
         systemPairingNoted = false

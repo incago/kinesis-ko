@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import KinesisCore
 @testable import Kinesis
 
 /// Draws every pairing state to PNG files for a visual check. It runs only
@@ -44,6 +45,45 @@ import Testing
             }
             let data = try #require(png)
             try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(file)-\(name).png"))
+        }
+    }
+}
+
+@Test @MainActor func firmwareReviewLayouts() throws {
+    for (name, appearance, scheme) in [("light", NSAppearance.Name.aqua, ColorScheme.light), ("dark", .darkAqua, .dark)] {
+        for language in ["ko", "en"] {
+            for action in [InstallAction.stage, .commit, .batch, .resumeML] {
+                let stage = action == .stage
+                let view = FirmwareReviewSheet(action: action, replacesPending: !stage, needsKey: stage, ready: true,
+                    confirmation: .constant(stage ? "" : "1107599527"), close: {}, proceed: {})
+                    .environment(\.locale, Locale(identifier: language)).environment(\.colorScheme, scheme)
+                let size = NSHostingView(rootView: view).fittingSize
+                #expect(size.width == 520 && size.height < 650 && size.height > 360)
+                guard let dir = ProcessInfo.processInfo.environment["KINESIS_RENDER_DIR"] else { continue }
+                let host = NSHostingView(rootView: view)
+                host.appearance = NSAppearance(named: appearance)
+                host.frame = CGRect(origin: .zero, size: size)
+                host.layoutSubtreeIfNeeded()
+                let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let png = bitmap.representation(using: .png, properties: [:])
+                let url = URL(fileURLWithPath: dir).appendingPathComponent("review-\(language)-\(name)-\(action).png")
+                try #require(png).write(to: url)
+            }
+        }
+    }
+}
+
+@Test @MainActor func verificationSummaryLayouts() {
+    for language in ["ko", "en"] {
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack {
+                VerificationSummary(status: nil, checks: [.firmware: .verified, .model: .matchingVersionRejected])
+                VerificationSummary(status: nil, checks: [.firmware: .unavailable, .model: .unavailable])
+            }.font(KinesisType.caption).frame(width: 310)
+                .environment(\.locale, Locale(identifier: language)).environment(\.colorScheme, scheme)
+            let size = NSHostingView(rootView: view).fittingSize
+            #expect(size.width == 310 && size.height > 150 && size.height < 420)
         }
     }
 }

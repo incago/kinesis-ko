@@ -45,11 +45,9 @@ extension BandModel {
     var inTransit: Bool { !live && (busy || wantsConnection || pairInProgress) }
 }
 
-/// The band's column. It shares the window's field: the band is an object on the
-/// same ground as everything else, in its own pool of light, with the next thing to do under it.
 struct BandPane: View {
     @ObservedObject var model: BandModel
-    var openBandPage: () -> Void
+    @Binding var page: AppPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
 
@@ -57,56 +55,52 @@ struct BandPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                KinesisMark(size: CGSize(width: 25, height: 23))
-                Text("kinesis").font(.system(size: 16, weight: .medium, design: .rounded)).tracking(-0.5)
+            HStack(spacing: 1) {
+                KinesisMark(size: CGSize(width: 21, height: 19))
+                Text("kinesis").font(.system(size: 17, weight: .semibold, design: .rounded))
+                    .tracking(-0.4).lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 6)
                 #if KINESIS_DEV
-                Text("dev").font(KinesisType.micro).foregroundStyle(KinesisStyle.accent)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Capsule().fill(KinesisStyle.accent.opacity(0.14)))
+                Text("dev").font(.system(size: 9, weight: .bold)).foregroundStyle(KinesisStyle.accent)
                 #endif
-                Spacer()
-            }.foregroundStyle(KinesisStyle.ink.opacity(0.9)).padding(.top, 46)
-
-            Spacer(minLength: 18)
-            band
-            VStack(spacing: 9) {
-                Text(model.bandName.lowercased()).font(.system(size: 19)).tracking(-0.4)
-                    .foregroundStyle(KinesisStyle.ink).lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.82)
+                Spacer(minLength: 2)
+                LanguageMenu()
+                AppearanceMenu(compact: true)
+                Button { model.beginSetup() } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 13))
+                }.buttonStyle(KinesisIconStyle(winds: true))
+                    .help("run quick setup again").accessibilityLabel("Quick setup")
+            }.foregroundStyle(KinesisStyle.secondary)
+                .frame(height: WorkspaceSize.headerHeight)
+                .padding(.leading, 8).padding(.top, WorkspaceSize.headerInset).padding(.bottom, 9)
+            PageNavigation(page: $page, developer: model.developerMode)
+            Spacer(minLength: 8)
+            VStack(spacing: 8) {
+                BandArtwork().aspectRatio(196 / 150, contentMode: .fit)
+                    .frame(maxWidth: 152, minHeight: 56, idealHeight: 104, maxHeight: 124)
+                    .saturation(unpaired ? 0 : 1)
+                    .opacity(unpaired ? 0.45 : model.live ? 1 : 0.8)
+                    .shadow(color: .black.opacity(scheme == .dark ? 0.3 : 0.12), radius: 9, y: 7)
+                    .layoutPriority(-1)
+                Text(model.bandName).font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle).minimumScaleFactor(0.82)
                 state
-            }.padding(.top, 18)
-            notice.padding(.top, 16)
-            Spacer(minLength: 18)
-
-            actions
-            Rectangle().fill(KinesisStyle.line).frame(height: 1).padding(.top, 24)
+                notice
+            }
+            .padding(.horizontal, 4)
+            .animation(reduceMotion ? nil : KinesisMotion.calm, value: model.live)
+            Spacer(minLength: 12)
+            actions.padding(.horizontal, 4)
+            Divider().padding(.vertical, 13)
             HStack(alignment: .top) {
                 batteryReadout
-                Spacer()
+                Spacer(minLength: 4)
                 Readout(symbol: "hand.draw", value: model.totalGestureCount.formatted(), label: "gestures",
                         alignment: .trailing)
-            }.padding(.top, 20).padding(.bottom, 26)
+            }.padding(.horizontal, 6).padding(.bottom, 18)
         }
-        .padding(.horizontal, 24)
-        .frame(width: 264)
-    }
-
-    private var band: some View {
-        ZStack {
-            Circle().fill(RadialGradient(colors: [KinesisStyle.pool.opacity(model.live ? 1 : 0.5), .clear],
-                                         center: .center, startRadius: 4, endRadius: 128))
-                .frame(width: 256, height: 256)
-            // The band rests on the field the way a product rests on a table.
-            Ellipse().fill(.black.opacity(scheme == .dark ? 0.55 : 0.22))
-                .frame(width: 124, height: 10).blur(radius: 11).offset(y: 76)
-                .opacity(unpaired ? 0.4 : 1)
-            BandArtwork().frame(width: 196, height: 150)
-                .saturation(unpaired ? 0 : 1)
-                .opacity(unpaired ? 0.42 : model.live ? 1 : 0.8)
-        }
-        .frame(height: 170)
-        .animation(reduceMotion ? nil : KinesisMotion.calm, value: model.live)
-        .animation(reduceMotion ? nil : KinesisMotion.calm, value: unpaired)
+        .padding(.horizontal, 14)
+        .frame(width: WorkspaceSize.sidebar)
+        .background(KinesisStyle.tray.opacity(scheme == .dark ? 0.5 : 0.56).ignoresSafeArea())
     }
 
     private var state: some View {
@@ -114,7 +108,7 @@ struct BandPane: View {
             PulseDot(color: model.live ? KinesisStyle.green
                         : model.inTransit ? KinesisStyle.accent : KinesisStyle.secondary.opacity(0.55),
                      pulsing: model.inTransit)
-            Text(stateText).font(KinesisType.micro)
+            Text(LocalizedStringKey(stateText)).font(KinesisType.micro)
                 .foregroundStyle(model.inTransit ? KinesisStyle.accent : KinesisStyle.secondary)
                 .contentTransition(.opacity)
         }
@@ -148,13 +142,13 @@ struct BandPane: View {
         } else if model.live, let battery = model.battery, battery <= 15 {
             PaneNotice(symbol: "bolt.fill", text: "low battery", tint: KinesisStyle.warning)
         } else {
-            Color.clear.frame(height: 30)
+            EmptyView()
         }
     }
 
     private var actions: some View {
         let action = model.nextAction
-        return VStack(spacing: 12) {
+        return VStack(spacing: 8) {
             Button { perform(action) } label: {
                 HStack(spacing: 9) {
                     if action.waits {
@@ -162,7 +156,7 @@ struct BandPane: View {
                     } else if let symbol = action.symbol {
                         Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
                     }
-                    Text(action == .pair && model.pairFailure != nil ? "try again" : action.title)
+                    Text(LocalizedStringKey(action == .pair && model.protectedPairing ? "connect" : (action == .pair && model.pairFailure != nil ? "try again" : action.title)))
                         .contentTransition(.opacity)
                 }
             }
@@ -170,7 +164,7 @@ struct BandPane: View {
             .buttonStyle(KinesisButtonStyle(prominent: action != .pauseControls, wide: true)).disabled(action.waits)
             .keyboardShortcut("p", modifiers: [.command, .shift])
             .animation(reduceMotion ? nil : KinesisMotion.settle, value: action)
-            Button(model.live ? "disconnect" : "cancel") {
+            Button(LocalizedStringKey(model.live ? "disconnect" : "cancel")) {
                 if model.pairInProgress { model.cancelPairing() } else { model.disconnect() }
             }
             .buttonStyle(.plain).font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
@@ -184,7 +178,7 @@ struct BandPane: View {
     private func perform(_ action: BandAction) {
         switch action {
         case .pair:
-            openBandPage()
+            page = .band
             model.pairBand()
         case .connect: model.connect()
         case .enableControls, .pauseControls: model.toggleControls()
@@ -198,7 +192,7 @@ struct BandPane: View {
                               statusSymbol: model.chargeState.isCharging ? "bolt.fill" : nil,
                               value: model.battery.map { "\($0) %" } ?? "–",
                               label: model.chargeState.isCharging ? "charging" : "battery")
-        if model.battery != nil { readout.help(batteryHelp) } else { readout }
+        if model.battery != nil { readout.help(LocalizedStringKey(batteryHelp)) } else { readout }
     }
 
     private var batteryHelp: String {
@@ -229,7 +223,7 @@ private struct PaneNotice: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(tint)
-            Text(text).font(KinesisType.micro).foregroundStyle(KinesisStyle.ink.opacity(0.9))
+            Text(LocalizedStringKey(text)).font(KinesisType.micro).foregroundStyle(KinesisStyle.ink.opacity(0.9))
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 13).padding(.vertical, 6).frame(minHeight: 30, alignment: .center)
