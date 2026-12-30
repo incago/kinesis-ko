@@ -63,6 +63,8 @@ macOS 14 이상에서 Apple Silicon과 Intel Mac을 지원합니다. 실제 제�
 
 ## 소스 빌드
 
+[새 Mac 개발 환경 설정](docs/development.md) · [작업 지침](AGENTS.md)
+
 Xcode와 Swift 6 도구가 필요합니다. 연결된 앱을 종료하고 실행하세요.
 
 ```sh

@@ -48,6 +48,8 @@ Screenshots use a simulated band and synthetic input. They contain no personal h
 
 ## Build
 
+[New Mac setup](docs/development.md) and [contributor instructions](AGENTS.md) are available in Korean.
+
 Install Xcode with Swift 6, then run the following commands.
 
 ```sh
