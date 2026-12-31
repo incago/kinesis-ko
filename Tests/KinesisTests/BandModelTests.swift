@@ -1763,6 +1763,11 @@ private struct FakePairClient: BandPairClient {
     now += 1.5
     connection.send(.battery(80))
     #expect(model.streamHint == "subscribed but no data — is the band on your wrist and off the charger?")
+    #expect(model.visibleStreamHint != nil)
+    connection.send(.batteryStatus(BandBatteryStatus(level: 80, charging: true)), at: now)
+    #expect(model.visibleStreamHint == nil)
+    connection.send(.batteryStatus(BandBatteryStatus(level: 80, charging: false)), at: now)
+    #expect(model.visibleStreamHint != nil)
     // Only fresh sensor frames clear the hint. Later silence must show it again.
     connection.send(.dataSeen, at: now)
     #expect(model.streamHint == nil)
@@ -1824,7 +1829,9 @@ private struct FakePairClient: BandPairClient {
     connection.send(.dataSeen, at: 100)
     try await Task.sleep(for: .milliseconds(650))
     #expect(connection.stops == 0 && model.streamHint != nil)
+    #expect(model.visibleStreamHint == nil)
     connection.send(.batteryStatus(BandBatteryStatus(level: 80, charging: false)), at: now)
+    #expect(model.visibleStreamHint != nil)
     try await waitUntil { connection.starts == 2 }
     await model.shutdown()
 }

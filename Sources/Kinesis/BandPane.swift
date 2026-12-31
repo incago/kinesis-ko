@@ -31,6 +31,9 @@ enum BandAction: Equatable {
 }
 
 extension BandModel {
+    // The band cannot be worn on the charger. Keep stream diagnostics intact.
+    var visibleStreamHint: String? { chargeState.isCharging ? nil : streamHint }
+
     var nextAction: BandAction {
         if pairInProgress || enrollmentStage != .idle { return .pairing }
         if showsPairAction { return .pair }
@@ -135,7 +138,7 @@ struct BandPane: View {
     @ViewBuilder private var noticeContent: some View {
         if model.awaitingSystemPairing {
             PaneNotice(symbol: "hand.tap", text: "accept the bluetooth request", tint: KinesisStyle.accent)
-        } else if let hint = model.streamHint {
+        } else if let hint = model.visibleStreamHint {
             PaneNotice(symbol: "questionmark.circle", text: hint, tint: KinesisStyle.warning)
         } else if model.live && model.linkCongested {
             PaneNotice(symbol: "antenna.radiowaves.left.and.right.slash", text: "weak signal · data arrives late", tint: KinesisStyle.warning)
