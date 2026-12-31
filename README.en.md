@@ -4,6 +4,8 @@ Control your Mac with a Meta Neural Band and practice Korean handwriting on a de
 
 **[Download for macOS](https://github.com/incago/kinesis-ko/releases/latest)** · [한국어](README.md) · [Original Kinesis](https://github.com/callbacked/kinesis)
 
+[Why sign in with Meta?](#why-does-kinesis-need-a-meta-sign-in) · [Use one band on two Macs](#use-one-band-on-two-macs) · [Troubleshooting](#troubleshooting)
+
 ![Kinesis KO overview with gesture mappings and the band sidebar](docs/screenshots/en-overview.png)
 
 ## Changes from upstream Kinesis 0.5.0
@@ -29,19 +31,50 @@ After five seconds without a response, Kinesis KO searches for a unique matching
 
 The fork and upstream app share a bundle identifier, preferences and Keychain service names. Use one copy at a time. Signing changes may prompt you to grant permissions again. Enrolling another Mac may displace the previous owner. Avoid resetting the band or deleting an existing enrollment to troubleshoot a connection.
 
-If registration stalls after signing in, choose **Cancel → Band → Scan again for registration…** while the white light flashes rapidly. Confirm the only matching band is yours and click **Register this band**. Kinesis reuses a valid Meta session. Registration can disrupt another Mac’s connection. If you have a working owner key, see the transfer steps below first.
+## Why does Kinesis need a Meta sign-in?
+
+**Meta authorizes a new owner registration.** Bluetooth pairing establishes a connection between the Mac and the band. Before the band sends gesture input, Kinesis also has to prove that it holds the registered owner's key.
+
+During enrollment, Kinesis generates a key pair on the Mac and uses your signed-in account to send the public key and band information to Meta. Once the band verifies Meta’s signature and confirms enrollment, Kinesis saves the private key in this Mac’s Keychain. It uses that key on subsequent connections, so you do not have to sign in each time. [Enrollment details](docs/enrollment.md#enrollment-ceremony)
+
+**Signing in with the same Meta account does not restore another Mac’s key.** A new enrollment may invalidate the previous key. If a Mac still connects, export its working key first.
 
 ## Use one band on two Macs
 
-Use builds with the following controls on both Macs. Start on the Mac that most recently enrolled the band and still connects. Enrolling again on the other Mac can invalidate the working key.
+**If your home Mac already remembers the same band, keep its registration.** Import `Kinesis.kinesiskey` from your work Mac without choosing **Forget this band**. You create this file yourself. It is separate from the app ZIP.
 
-1. While connected, open **Band → Use on another Mac → Export encrypted key…**. Choose a destination and enter a unique password of at least 12 characters twice. Disconnect the band after saving.
-2. Transfer the `Kinesis.kinesiskey` file securely to your other Mac. Keep the password separate. Anyone with both can authenticate as the owner.
-3. On the receiving Mac, disconnect or choose **Band → Use on another Mac → Stop retries**. If it has no remembered band, skip pairing during setup and choose **Band → Find band for import** while the white light flashes rapidly. Keep only your band nearby and check its name.
-4. Choose **Import encrypted key…**, select the file, enter its password and click **Connect**. macOS may also need to pair over Bluetooth. If the address changed, cancel retries and try **Find changed Bluetooth ID → Connect with existing key**.
-5. For each switch, disconnect on one Mac and connect on the other. Delete the transfer file after verifying gestures on both Macs.
+Install [Kinesis KO 0.5.0-4 or later](https://github.com/incago/kinesis-ko/releases/latest) on both Macs. These steps assume the work Mac currently connects. Reverse the direction if the home Mac has the working key.
 
-AES-256-GCM protects the band name, owner key and optional band public key. The password derives a key using PBKDF2-HMAC-SHA256 with 600,000 iterations. The file excludes Meta sessions, Bluetooth identifiers and learned patterns. A different key gets a separate Keychain entry. While disconnected, choose **Return to previous registration** to reselect the previous entry. This leaves the band's ownership unchanged.
+### Export on the work Mac
+
+1. While connected, choose **Band → Use on another Mac → Export encrypted key…**.
+2. Choose a destination and set a unique file password of at least 12 characters. The default filename is `Kinesis.kinesiskey`.
+3. Transfer the file securely to your home Mac and disconnect the band on the work Mac. **Anyone with both the file and password can authenticate as the owner.** Keep the password separate and never upload the file to GitHub.
+
+### Import on the home Mac
+
+1. Open **Band → Use on another Mac**. Disconnect if connected, or choose **Stop retries** if Kinesis is reconnecting.
+2. If the same band is listed, continue to step 3. If no band is remembered, skip pairing during setup. Hold the band button for about three seconds and release it when the light flashes white rapidly. Keep only your band nearby, choose **Find band for import** and check its name.
+3. Choose **Import encrypted key…**, select `Kinesis.kinesiskey` and enter the password you set during export. Choose **Import key → Connect**. If macOS asks to pair over Bluetooth, verify the band and accept.
+
+For each switch, **disconnect on the current Mac, then connect on the other**. Switching between two physical Macs is still being verified. Delete the transfer file once gestures work on both Macs.
+
+### Troubleshooting
+
+| Symptom | What to do |
+| --- | --- |
+| `peer removed pairing information` | If the band is still listed under **System Settings → Bluetooth → My Devices**, click ⓘ → **Forget This Device** for that band only. Put it back in pairing mode, click **Connect** in Kinesis and accept the macOS pairing request. Avoid **Forget this band** in Kinesis, which deletes this Mac’s key, backup and Meta session. |
+| Band not found after import | Cancel retries and try **Band → Find changed Bluetooth ID → Connect with existing key**. Keep only your band nearby if several share its name. |
+| New enrollment stalls after Meta sign-in | Choose **Cancel → Band → Scan again for registration…** while the light flashes white rapidly. Confirm the match is yours and click **Register this band**. Kinesis reuses a valid session. Skip this enrollment step when connecting with an imported key. |
+
+<details>
+<summary>File contents and returning to a previous registration</summary>
+
+AES-256-GCM protects the band name, owner key and optional band public key. The password derives a key using PBKDF2-HMAC-SHA256 with 600,000 iterations. The file excludes Meta sessions, Bluetooth identifiers and learned patterns. **Back up in Keychain** creates a recovery copy for this Mac only.
+
+A different imported key gets a separate Keychain entry. While disconnected, choose **Return to previous registration** to reselect the previous entry. This leaves the band's ownership unchanged.
+
+</details>
 
 ## Try Hangul
 
