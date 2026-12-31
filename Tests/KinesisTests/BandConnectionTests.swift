@@ -29,3 +29,14 @@ import Testing
     #expect(stale.help?.title == "open bluetooth settings" && stale.help?.url == NativeBandConnection.bluetoothSettings)
     #expect(stale.headline == "couldn’t claim your band" && !stale.offersOtherAccount)
 }
+
+@Test @MainActor func removedPairingOffersBluetoothSettingsWithoutClearingIdentity() {
+    let error = NSError(domain: CBErrorDomain, code: CBError.peerRemovedPairingInformation.rawValue)
+    var input = PairingInput()
+    input.failure = NativeBandConnection.explainingPairing(error).localizedDescription.lowercased()
+    input.failedStep = .claim
+    let state = PairingPresentation(input)
+    #expect(state.detail == NativeBandConnection.removedPairingAdvice.lowercased())
+    #expect(state.help?.url == NativeBandConnection.bluetoothSettings)
+    #expect(!state.offersOtherAccount)
+}

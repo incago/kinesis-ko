@@ -1,1 +1,56 @@
 /* English uses the original interface strings. */
+
+/* Band key transfer */
+"Use on another Mac" = "Use on another Mac";
+"Find band for import" = "Find band for import";
+"Export encrypted key…" = "Export encrypted key…";
+"Import encrypted key…" = "Import encrypted key…";
+"Use a unique password of at least 12 characters. Keep it separate from the file." = "Use a unique password of at least 12 characters. Keep it separate from the file.";
+"Only import your own file for this band. The previous registration will be kept." = "Only import your own file for this band. The previous registration will be kept.";
+"File password" = "File password";
+"Confirm password" = "Confirm password";
+"Encrypt and save" = "Encrypt and save";
+"Import key" = "Import key";
+"Enter the same password of at least 12 characters twice." = "Enter the same password of at least 12 characters twice.";
+"Key exported. Delete the file after verifying both Macs." = "Key exported. Delete the file after verifying both Macs.";
+"Key imported. Disconnect the other Mac and select Connect." = "Key imported. Disconnect the other Mac and select Connect.";
+"Check the selected band. Keep only your band nearby and stop retries." = "Check the selected band. Keep only your band nearby and stop retries.";
+"Use a nonblank password of 12 to 1024 bytes and at least 12 characters." = "Use a nonblank password of 12 to 1024 bytes and at least 12 characters.";
+"Check the connection and Keychain access." = "Check the connection and Keychain access.";
+"Could not export. Check Keychain access and the destination." = "Could not export. Check Keychain access and the destination.";
+"Could not open the file. Check the password and file." = "Could not open the file. Check the password and file.";
+"Cancel" = "Cancel";
+
+/* Registration rescan */
+"Scan again for registration…" = "Scan again for registration…";
+"Your saved Meta sign-in will be reused if valid." = "Your saved Meta sign-in will be reused if valid.";
+"Keep the band nearby with its white light flashing rapidly." = "Keep the band nearby with its white light flashing rapidly.";
+"Registration is protected or Keychain is unavailable. No keys were changed." = "Registration is protected or Keychain is unavailable. No keys were changed.";
+"Scan failed. Check Bluetooth and try again." = "Scan failed. Check Bluetooth and try again.";
+"No matching band found. Hold the button for 3 seconds until the white light flashes rapidly." = "No matching band found. Hold the button for 3 seconds until the white light flashes rapidly.";
+"Multiple bands have this name. Keep only yours nearby and scan again." = "Multiple bands have this name. Keep only yours nearby and scan again.";
+"One matching band found. Confirm it is yours. Registering may disconnect another Mac." = "One matching band found. Confirm it is yours. Registering may disconnect another Mac.";
+"Scan again" = "Scan again";
+"Register this band" = "Register this band";
+
+/* Band settings */
+"Find your band again" = "Find your band again";
+"Stops retries and searches nearby. Your Meta sign-in stays saved." = "Stops retries and searches nearby. Your Meta sign-in stays saved.";
+"Already registered elsewhere?" = "Already registered elsewhere?";
+"Find your band first, then import its .kinesiskey file." = "Find your band first, then import its .kinesiskey file.";
+"Share this registration" = "Share this registration";
+"Save an encrypted .kinesiskey file for your other Mac." = "Save an encrypted .kinesiskey file for your other Mac.";
+"Automatic connection" = "Automatic connection";
+"Stop retries to import a .kinesiskey file from another Mac." = "Stop retries to import a .kinesiskey file from another Mac.";
+"Stop retries" = "Stop retries";
+"Use an existing registration" = "Use an existing registration";
+"Choose the .kinesiskey file exported on your other Mac." = "Choose the .kinesiskey file exported on your other Mac.";
+"Passwords match" = "Passwords match";
+"Passwords differ" = "Passwords differ";
+"Pairing protection and connection checks" = "Pairing protection and connection checks";
+"The band removed its Bluetooth pairing. Check the saved device in System Settings › Bluetooth and pair again. Keep your Kinesis key." = "The band removed its Bluetooth pairing. Check the saved device in System Settings › Bluetooth and pair again. Keep your Kinesis key.";
+"the band removed its bluetooth pairing. check the saved device in system settings › bluetooth and pair again. keep your kinesis key." = "The band removed its Bluetooth pairing. Check the saved device in System Settings › Bluetooth and pair again. Keep your Kinesis key.";
+"The band took too long to respond. Try reconnecting." = "The band took too long to respond. Try reconnecting.";
+"the band took too long to respond. try reconnecting." = "The band took too long to respond. Try reconnecting.";
+"Allow Bluetooth access for Kinesis in System Settings" = "Allow Bluetooth access for Kinesis in System Settings";
+"allow bluetooth access for kinesis in system settings" = "Allow Bluetooth access for Kinesis in System Settings";

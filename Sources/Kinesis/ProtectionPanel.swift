@@ -50,7 +50,7 @@ struct ProtectionPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text(tr("페어링 보호 및 연결 진단", "Pairing protection and connection checks")).fontWeight(.semibold)
+            SectionLabel(text: "Pairing protection and connection checks")
             Text(model.protectedPairing ? tr("자동 재등록 차단 중", "Automatic re-enrollment blocked") :
                     tr("저장된 등록 키 없음", "No saved identity"))
             if let version = model.firmwareDevice?.software {
@@ -107,7 +107,7 @@ struct ProtectionPanel: View {
                     }
                 }
                 if model.previousPeripheral != nil {
-                    Button(tr("이전 식별자로 돌아가기", "Return to previous Bluetooth ID")) {
+                    Button(model.usingImportedKey ? tr("가져오기 전 등록으로 돌아가기", "Return to previous registration") : tr("이전 식별자로 돌아가기", "Return to previous Bluetooth ID")) {
                         model.returnToPreviousPeripheral()
                     }.buttonStyle(KinesisButtonStyle())
                 }

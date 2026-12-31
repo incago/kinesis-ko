@@ -15,9 +15,9 @@ Kinesis KO is an independent community fork of [callbacked/kinesis](https://gith
 | Controls | Bluetooth connection, swipes, taps and pinch gestures | Active mode requests and recovery when the Bluetooth identifier changes |
 | Writing | Experimental English handwriting | Model discovery, guided Korean sentence practice, personal letter matching and Hangul composition |
 | Interface | SwiftUI window, hand visualization and menu bar | Korean and English interface, persistent sidebar and aligned page headers |
-| Diagnostics | Enrollment and connection status | Local Keychain backup, model inventory, firmware queries and experimental transfer tools |
+| Diagnostics | Enrollment and connection status | Encrypted key transfer, local Keychain backup, model inventory, firmware queries and experimental transfer tools |
 
-After five seconds without a response, Kinesis KO searches for a unique matching band name. It stores the new identifier only after the existing enrollment is accepted and the input stream opens. It does not choose between multiple matches or transfer registration to another Mac.
+After five seconds without a response, Kinesis KO searches for a unique matching band name. It stores the new identifier only after the existing enrollment is accepted and the input stream opens. It does not choose between multiple matches or automatically transfer registration to another Mac.
 
 [Compare this branch with its upstream starting point](https://github.com/incago/kinesis-ko/compare/5c78485f48c0758e2ce46ee11d3aaa070d827b75...main)
 
@@ -28,6 +28,20 @@ After five seconds without a response, Kinesis KO searches for a unique matching
 3. Grant Kinesis Accessibility access under System Settings → Privacy & Security to use Mac shortcuts. Enable controls and try a swipe. You can enable automatic connection under **Band**.
 
 The fork and upstream app share a bundle identifier, preferences and Keychain service names. Use one copy at a time. Signing changes may prompt you to grant permissions again. Enrolling another Mac may displace the previous owner. Avoid resetting the band or deleting an existing enrollment to troubleshoot a connection.
+
+If registration stalls after signing in, choose **Cancel → Band → Scan again for registration…** while the white light flashes rapidly. Confirm the only matching band is yours and click **Register this band**. Kinesis reuses a valid Meta session. Registration can disrupt another Mac’s connection. If you have a working owner key, see the transfer steps below first.
+
+## Use one band on two Macs
+
+Use builds with the following controls on both Macs. Start on the Mac that most recently enrolled the band and still connects. Enrolling again on the other Mac can invalidate the working key.
+
+1. While connected, open **Band → Use on another Mac → Export encrypted key…**. Choose a destination and enter a unique password of at least 12 characters twice. Disconnect the band after saving.
+2. Transfer the `Kinesis.kinesiskey` file securely to your other Mac. Keep the password separate. Anyone with both can authenticate as the owner.
+3. On the receiving Mac, disconnect or choose **Band → Use on another Mac → Stop retries**. If it has no remembered band, skip pairing during setup and choose **Band → Find band for import** while the white light flashes rapidly. Keep only your band nearby and check its name.
+4. Choose **Import encrypted key…**, select the file, enter its password and click **Connect**. macOS may also need to pair over Bluetooth. If the address changed, cancel retries and try **Find changed Bluetooth ID → Connect with existing key**.
+5. For each switch, disconnect on one Mac and connect on the other. Delete the transfer file after verifying gestures on both Macs.
+
+AES-256-GCM protects the band name, owner key and optional band public key. The password derives a key using PBKDF2-HMAC-SHA256 with 600,000 iterations. The file excludes Meta sessions, Bluetooth identifiers and learned patterns. A different key gets a separate Keychain entry. While disconnected, choose **Return to previous registration** to reselect the previous entry. This leaves the band's ownership unchanged.
 
 ## Try Hangul
 

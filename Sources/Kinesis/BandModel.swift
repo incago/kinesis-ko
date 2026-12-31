@@ -728,13 +728,18 @@ final class BandModel: ObservableObject {
     }
 
     func scan() {
+        startScan(registrationSource: nil)
+    }
+
+    private func startScan(registrationSource: String?) {
         guard canScan else { return }
         disconnect()
         if busy {
+            self.registrationScanSource = registrationSource
             scanPending = true
             phase = "Disconnecting before scan…"
         } else {
-            run(.scan)
+            run(.scan, registrationSource: registrationSource)
         }
     }
 
@@ -772,6 +777,39 @@ final class BandModel: ObservableObject {
         }
         native.useDiscoveredPeripheral(target, for: selectedAddress)
         connect()
+    }
+
+    var canExportKey: Bool {
+        live && hasBandIdentity && !bandRejectsIdentity && !pairInProgress && !quitting && !sleeping
+    }
+
+    var usingImportedKey: Bool {
+        defaults.string(forKey: BandReconnect.hint(selectedAddress)) != nil
+    }
+
+    func importKey(_ archive: BandKeyArchive, expected: String,
+                   store: (BandKeyArchive, String) throws -> String = BandIdentity.storeImport) throws {
+        guard canChangePeripheral, selectedAddress == expected, UUID(uuidString: expected) != nil,
+              let old = devices.first(where: { $0.address == expected }),
+              old.name.caseInsensitiveCompare(archive.name) == .orderedSame,
+              let local = BandReconnect.localTarget(expected, defaults: defaults) else {
+            throw BandKeyArchive.Failure.mismatch
+        }
+        let matches = devices.filter {
+            discoveredAddresses.contains($0.address) && $0.name.caseInsensitiveCompare(archive.name) == .orderedSame
+        }
+        guard matches.count <= 1 else { throw BandKeyArchive.Failure.mismatch }
+        let target = matches.first.flatMap { UUID(uuidString: $0.address) } ?? local
+        let previous = try JSONEncoder().encode(old)
+        let account = try store(archive, expected)
+        guard account != expected else {
+            refreshIdentity()
+            return
+        }
+        defaults.set(previous, forKey: "previousPeripheral." + account)
+        defaults.set(target.uuidString, forKey: BandReconnect.hint(account))
+        defaults.set(true, forKey: "protectedBand." + account)
+        selectPeripheral(BandDevice(address: account, name: old.name))
     }
 
     func registerReplacement(_ candidate: BandDevice) {
@@ -834,6 +872,7 @@ final class BandModel: ObservableObject {
         stopRawRecording()
         let address = selectedAddress
         if !address.isEmpty { forgetBand() }
+        defaults.removeObject(forKey: BandReconnect.hint(address))
         defaults.removeObject(forKey: "previousPeripheral." + address)
         BandIdentity.delete(for: address)
         defaults.removeObject(forKey: "protectedBand." + address)
@@ -872,6 +911,49 @@ final class BandModel: ObservableObject {
             bandName: selectedAddress.isEmpty ? nil : bandName, identityRejected: hasBandIdentity && bandRejectsIdentity,
             claimedThisRun: claimedThisRun || pairReconnectOnly, awaitingSystemPairing: awaitingSystemPairing,
             hasSavedSession: hasSavedMetaSession, canPair: canPair))
+    }
+
+    // Registration retries must not reuse a peripheral cached before macOS
+    // forgot the pairing. A standalone scan never starts ownership on its own.
+    var canRescanForRegistration: Bool {
+        // An automatic retry may be connecting or waiting for its next timer.
+        // Either can be stopped by startScan without cancelling a pairing run.
+        canScan && !live && !pairInProgress && enrollmentStage == .idle
+            && !selectedAddress.isEmpty && !protectedPairing && pairFailedStep != .ready
+    }
+
+    @Published private(set) var registrationScanSource: String?
+    private var scannedBands: [BandDevice] = []
+
+    func rescanForRegistration() {
+        guard canRescanForRegistration else { return }
+        pairFailure = nil
+        pairFailedStep = nil
+        startScan(registrationSource: selectedAddress)
+    }
+
+    var registrationMatches: [BandDevice] {
+        guard canRescanForRegistration, registrationScanSource == selectedAddress else { return [] }
+        return scannedBands.filter { $0.name.caseInsensitiveCompare(bandName) == .orderedSame }
+    }
+
+    func cancelRegistrationScan() {
+        guard registrationScanSource != nil else { return }
+        scanPending = false
+        if case .scan = activeOperation { disconnect() }
+        registrationScanSource = nil
+        scannedBands = []
+    }
+
+    @discardableResult
+    func registerScannedBand(_ band: BandDevice) -> Bool {
+        guard registrationMatches == [band], UUID(uuidString: band.address) != nil,
+              !defaults.bool(forKey: "protectedBand." + band.address),
+              BandIdentity.canEnrollNewIdentity(band.address) else { return false }
+        registrationScanSource = nil
+        selectPeripheral(band)
+        pairBand()
+        return true
     }
 
     /// Stops a pair run at any stage. A run that never reached the band just ends.
@@ -1194,8 +1276,10 @@ final class BandModel: ObservableObject {
         pinchedFinger = nil
     }
 
-    private func run(_ command: BandOperation) {
+    private func run(_ command: BandOperation, registrationSource: String? = nil) {
         guard !busy else { return }
+        registrationScanSource = registrationSource
+        scannedBands = []
         busy = true
         error = nil
         activeOperation = command
@@ -1247,7 +1331,7 @@ final class BandModel: ObservableObject {
         do {
             if let native = connection as? NativeBandConnection {
                 native.reconnect = nil
-                if case .connect(let account) = command, account == selectedAddress, hasBandIdentity, pairRoute == .none {
+                if case .connect(let account) = command, account == selectedAddress, hasBandIdentity, pairRoute == .none || usingImportedKey {
                     native.prepareReconnect(account: account, name: bandName, defaults: defaults) { [weak self] in
                         self?.phase = "Finding your band…"
                     }
@@ -1288,7 +1372,9 @@ final class BandModel: ObservableObject {
         let routing = pairRoute != .none
         if let failure, !quitting, error == nil, !routing {
             switch operation {
-            case .scan: error = failure.localizedDescription
+            case .scan:
+                registrationScanSource = nil
+                error = failure.localizedDescription
             case .connect:
                 if wantsConnection {
                     error = failure.localizedDescription
@@ -1320,7 +1406,7 @@ final class BandModel: ObservableObject {
         if routing {
             advancePairRoute(failure, operation: operation)
         } else if shouldScan {
-            run(.scan)
+            run(.scan, registrationSource: registrationScanSource)
         } else if wantsConnection && !quitting && !sleeping {
             scheduleReconnect()
         } else {
@@ -1454,6 +1540,10 @@ final class BandModel: ObservableObject {
         case .inferenceFrame, .inferenceConfiguration:
             for listener in modelCaptureListeners.values { listener(event) }
         case .devices(let discovered):
+            if registrationScanSource != nil {
+                scannedBands = discovered
+                return
+            }
             // Preserve the remembered band if it isn't advertising during this scan.
             let remembered = devices.first { $0.address == selectedAddress }
             discoveredAddresses = Set(discovered.map(\.address))

@@ -8,6 +8,7 @@ struct BandPage: View {
     @AppStorage(AppLanguage.key) private var language = AppLanguage.korean
     @State private var confirmingForget = false
     @State private var remindingToReset = false
+    @State private var rescanning = false
 
     private var activeDetail: String {
         switch model.activeMode {
@@ -22,11 +23,25 @@ struct BandPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: WorkspaceSize.sectionGap) {
             PageHeader("just you and your band.").reveal(0)
-            if !model.selectedAddress.isEmpty { ProtectionPanel(model: model) }
             if model.showsPairAction && !model.protectedPairing {
-                // Until the band is paired, pairing is the whole page.
                 PairBandControl(model: model).reveal(1)
-            } else if !model.selectedAddress.isEmpty {
+            }
+            if model.canRescanForRegistration {
+                OpenRow(symbol: "antenna.radiowaves.left.and.right", title: "Find your band again",
+                        detail: "Stops retries and searches nearby. Your Meta sign-in stays saved.") {
+                    Button("Scan again for registration…") {
+                        model.rescanForRegistration()
+                        rescanning = true
+                    }.buttonStyle(KinesisButtonStyle(prominent: true))
+                }
+            }
+            if !model.pairInProgress {
+                BandKeyTransfer(model: model)
+            }
+            if model.protectedPairing || model.live {
+                ProtectionPanel(model: model)
+            }
+            if !model.selectedAddress.isEmpty && (!model.showsPairAction || model.protectedPairing) {
                 VStack(alignment: .leading, spacing: 4) {
                     SectionLabel(text: "band").padding(.bottom, 6)
                     if model.live {
@@ -82,6 +97,9 @@ struct BandPage: View {
             Button("cancel", role: .cancel) {}
         } message: {
             Text("this clears the band, its key, local backup, and your meta sign-in from this Mac.")
+        }
+        .sheet(isPresented: $rescanning, onDismiss: { model.cancelRegistrationScan() }) {
+            RegistrationScanSheet(model: model)
         }
         .sheet(isPresented: $remindingToReset) {
             FactoryResetReminder { remindingToReset = false }
@@ -215,5 +233,52 @@ private struct FirmwarePanel: View {
                 tr("Meta 제공 버전 · ","Offered by Meta · ") + versions.joined(separator: ", ") +
                 (partial ? tr(" (일부 조회 실패)", " (partial results)") : "")
         }
+    }
+}
+
+private struct RegistrationScanSheet: View {
+    @ObservedObject var model: BandModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var blocked = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Find your band again", systemImage: "antenna.radiowaves.left.and.right").font(.title2.bold())
+            Text(verbatim: model.bandName).fontWeight(.medium)
+            if model.hasSavedMetaSession {
+                Text("Your saved Meta sign-in will be reused if valid.")
+            }
+            if model.busy {
+                ProgressView("Keep the band nearby with its white light flashing rapidly.")
+                    .controlSize(.small)
+            } else if blocked {
+                Text("Registration is protected or Keychain is unavailable. No keys were changed.")
+            } else if model.registrationScanSource == nil {
+                Text("Scan failed. Check Bluetooth and try again.")
+            } else if model.registrationMatches.isEmpty {
+                Text("No matching band found. Hold the button for 3 seconds until the white light flashes rapidly.")
+            } else if model.registrationMatches.count > 1 {
+                Text("Multiple bands have this name. Keep only yours nearby and scan again.")
+            } else {
+                Text("One matching band found. Confirm it is yours. Registering may disconnect another Mac.")
+            }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                if !model.busy {
+                    Button("Scan again") {
+                        blocked = false
+                        model.rescanForRegistration()
+                    }.disabled(!model.canRescanForRegistration)
+                    if !blocked, model.registrationMatches.count == 1, let band = model.registrationMatches.first {
+                        Button("Register this band") {
+                            if model.registerScannedBand(band) { dismiss() }
+                            else { blocked = true }
+                        }.buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+        }
+        .padding(24).frame(width: 460).fixedSize(horizontal: false, vertical: true)
     }
 }

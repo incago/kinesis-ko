@@ -122,7 +122,9 @@ struct PairingPresentation: Equatable {
         claimProgress = claim
         if current == nil, input.failure?.contains("factory reset") == true {
             help = Help(title: "how to factory reset", url: Self.factoryResetGuide)
-        } else if current == nil, input.failure == NativeBandConnection.stalePairingAdvice.lowercased() {
+        } else if current == nil, let failure = input.failure,
+                  [NativeBandConnection.stalePairingAdvice, NativeBandConnection.removedPairingAdvice]
+                    .contains(where: { $0.lowercased() == failure }) {
             help = Help(title: "open bluetooth settings", url: NativeBandConnection.bluetoothSettings)
         } else {
             help = nil

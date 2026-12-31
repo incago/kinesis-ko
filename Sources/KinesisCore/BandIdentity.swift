@@ -227,3 +227,37 @@ extension BandIdentity {
 
     static func deleteSnapshot(_ id: String) { remove(account: snapshotAccount(id)) }
 }
+
+extension BandIdentity {
+    // Unlike the optional connection lookup, an inaccessible peer must never
+    // silently downgrade a transferred identity to one without verification.
+    public static func exportArchive(for account: String, name: String) throws -> BandKeyArchive {
+        guard !account.isEmpty, let raw = try lookup(account) else { throw BandKeyArchive.Failure.unavailable }
+        let owner = try P256.Signing.PrivateKey(rawRepresentation: raw)
+        let peer = try lookup(account + bandKeySuffix).map { try P256.Signing.PublicKey(x963Representation: $0) }
+        return try BandKeyArchive(name: name, identity: .init(privateKey: owner, bandPublicKey: peer))
+    }
+
+    /// Create an independent account. Neither the old identity nor its recovery slot is modified.
+    public static func storeImport(_ archive: BandKeyArchive, alongside old: String) throws -> String {
+        let known = try lookup(old + bandKeySuffix)
+        if let known, known != archive.identity.bandPublicKey?.x963Representation {
+            throw BandKeyArchive.Failure.mismatch
+        }
+        if try lookup(old) == archive.identity.privateKey.rawRepresentation,
+           known == archive.identity.bandPublicKey?.x963Representation { return old }
+        let account = UUID().uuidString
+        guard canEnrollNewIdentity(account) else { throw BandKeyArchive.Failure.unavailable }
+        do {
+            if let peer = archive.identity.bandPublicKey {
+                try insertMissing(peer.x963Representation, account + bandKeySuffix)
+            }
+            try insertMissing(archive.identity.privateKey.rawRepresentation, account)
+            return account
+        } catch {
+            remove(account: account + bandKeySuffix)
+            remove(account: account)
+            throw error
+        }
+    }
+}

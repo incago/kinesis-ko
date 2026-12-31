@@ -187,8 +187,7 @@ final class NativeBandConnection: NSObject, BandConnection,
         case .scan: log.notice("Native band scan started")
         case .connect(let address):
             log.notice("Native band connection started for \(address, privacy: .private(mask: .hash))")
-        case .enroll(let address):
-            log.notice("Native band enrollment started for \(address ?? "the next band in pairing mode", privacy: .public)")
+        case .enroll: log.notice("Native band enrollment started")
         }
     }
 
@@ -705,12 +704,16 @@ final class NativeBandConnection: NSObject, BandConnection,
     /// its list ("already paired, with a different irk. Unpair first"). No app can remove that
     /// entry. The advice stays a suggestion, because one sighting is not a rule.
     static let stalePairingAdvice = "macOS couldn't finish pairing with your band. Check System Settings › Bluetooth. Keep the saved pairing and reconnect."
+    static let removedPairingAdvice = "The band removed its Bluetooth pairing. Check the saved device in System Settings › Bluetooth and pair again. Keep your Kinesis key."
     static let bluetoothSettings = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!
 
     /// CoreBluetooth reports a system pairing that went wrong as an ATT security error. The
     /// raw text tells the user nothing they can act on, and the two causes need different advice.
     static func explainingPairing(_ error: Error) -> Error {
         let native = error as NSError
+        if native.domain == CBErrorDomain, native.code == CBError.peerRemovedPairingInformation.rawValue {
+            return KinesisError(message: removedPairingAdvice)
+        }
         guard native.domain == CBATTErrorDomain else { return error }
         switch native.code {
         case CBATTError.insufficientEncryption.rawValue:
@@ -725,9 +728,9 @@ final class NativeBandConnection: NSObject, BandConnection,
     }
 
     private func recordFailure(_ error: Error) {
-        failure = error
+        failure = Self.explainingPairing(error)
         let nativeError = error as NSError
-        log.error("Native connection error during \(self.stage, privacy: .public): \(nativeError.domain, privacy: .public) \(nativeError.code, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        log.error("Native connection error during \(self.stage, privacy: .public): \(nativeError.domain, privacy: .public) \(nativeError.code, privacy: .public)")
     }
 
     private func disconnect() {
