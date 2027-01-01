@@ -36,9 +36,21 @@ if [[ "${1:-}" == --check-signing ]]; then
 fi
 
 output_dir="$PWD/dist"
-# Package a candidate without replacing or quitting the connected app.
-if [[ "${1:-}" == --stage-only ]]; then output_dir="$output_dir/preview"; fi
-app_path="$output_dir/Kinesis.app"
+app_name="Kinesis"
+for option in "$@"; do
+    case "$option" in
+        --stage-only)
+            output_dir="$PWD/dist/preview"
+            # Local previews share the release feature set, but need a distinct
+            # name when selecting the app in System Settings.
+            if [[ "${KINESIS_PUBLIC_BUILD:-0}" != 1 ]]; then app_name="Kinesis Dev"; fi
+            ;;
+        --dev) KINESIS_DEV=1 ;;
+        *) printf 'Unknown build option: %s\n' "$option" >&2; exit 2 ;;
+    esac
+done
+if [[ "${KINESIS_DEV:-0}" == 1 ]]; then app_name="Kinesis Dev"; fi
+app_path="$output_dir/$app_name.app"
 if pgrep -f "^$app_path/Contents/MacOS/Kinesis$" >/dev/null; then
     printf 'quit kinesis before rebuilding.\n' >&2
     exit 1
@@ -47,7 +59,6 @@ fi
 build_args=(-c release --arch arm64 --arch x86_64 -Xswiftc -warnings-as-errors)
 # --dev (or KINESIS_DEV=1) makes a dev build: the same app with experiments and
 # developer tools compiled in, such as the practice lab. Releases leave them out.
-if [ "${1:-}" = --dev ]; then KINESIS_DEV=1; fi
 if [ "${KINESIS_DEV:-}" = 1 ]; then build_args+=(-Xswiftc -DKINESIS_DEV); fi
 binary_dir=$(swift build "${build_args[@]}" --show-bin-path)
 # SwiftPM can retain removed resources in an existing bundle.
@@ -58,7 +69,7 @@ swift build "${build_args[@]}"
 
 mkdir -p "$output_dir" .build/tools
 stage_dir=$(mktemp -d "$output_dir/.package.XXXXXX")
-staged_app="$stage_dir/Kinesis.app"
+staged_app="$stage_dir/$app_name.app"
 cleanup() {
     if [ -d "$stage_dir/previous.app" ] && [ ! -e "$app_path" ]; then
         mv "$stage_dir/previous.app" "$app_path"
@@ -74,12 +85,9 @@ cp "$binary_dir/Kinesis" "$staged_app/Contents/MacOS/Kinesis"
 cp -R "$binary_dir/Kinesis_Kinesis.bundle" "$staged_app/Contents/Resources/"
 cp -R Packaging/ko.lproj Packaging/en.lproj "$staged_app/Contents/Resources/"
 cp Packaging/Info.plist "$staged_app/Contents/Info.plist"
-# A dev build keeps the bundle ID, so it shares settings and the band's pairing,
-# and shows as "Kinesis Dev" in Spotlight and the menu bar.
-if [ "${KINESIS_DEV:-}" = 1 ]; then
-    plutil -replace CFBundleName -string "Kinesis Dev" "$staged_app/Contents/Info.plist"
-    plutil -replace CFBundleDisplayName -string "Kinesis Dev" "$staged_app/Contents/Info.plist"
-fi
+# Match the Finder name without changing the executable, bundle ID or Keychain service.
+plutil -replace CFBundleName -string "$app_name" "$staged_app/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string "$app_name" "$staged_app/Contents/Info.plist"
 cp LICENSE "$staged_app/Contents/Resources/LICENSE"
 cp Packaging/LICENSE-band-core "$staged_app/Contents/Resources/"
 swiftc -parse-as-library Sources/Kinesis/KinesisMark.swift scripts/export-icon.swift -o .build/tools/export-icon

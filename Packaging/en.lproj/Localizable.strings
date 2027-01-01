@@ -54,3 +54,59 @@
 "the band took too long to respond. try reconnecting." = "The band took too long to respond. Try reconnecting.";
 "Allow Bluetooth access for Kinesis in System Settings" = "Allow Bluetooth access for Kinesis in System Settings";
 "allow bluetooth access for kinesis in system settings" = "Allow Bluetooth access for Kinesis in System Settings";
+
+/* Pinch and turn */
+"index turn" = "index turn";
+"middle turn" = "middle turn";
+"index hold" = "index hold";
+"reverse" = "reverse";
+"scroll" = "scroll";
+"horizontal scroll" = "horizontal scroll";
+"zoom" = "zoom";
+"tabs" = "tabs";
+"windows" = "windows";
+"desktops" = "desktops";
+"scroll up" = "scroll up";
+"scroll down" = "scroll down";
+"scroll left" = "scroll left";
+"scroll right" = "scroll right";
+"zoom in" = "zoom in";
+"zoom out" = "zoom out";
+"taps and holds" = "taps and holds";
+"tap, double tap or hold your thumb against your index or middle finger." = "tap, double tap or hold your thumb against your index or middle finger.";
+"pinch your index or middle finger, then turn your wrist. release to stop." = "pinch your index or middle finger, then turn your wrist. release to stop.";
+"when turn is assigned, a stationary hold fires on release. turning cancels the hold." = "when turn is assigned, a stationary hold fires on release. turning cancels the hold.";
+"pinch again after changing settings. zoom uses app shortcuts. external displays may not support brightness." = "pinch again after changing settings. zoom uses app shortcuts. external displays may not support brightness.";
+"macOS couldn't create the scroll event" = "macOS couldn't create the scroll event";
+
+/* Development build */
+"open kinesis dev" = "Open Kinesis Dev";
+"quit kinesis dev" = "Quit Kinesis Dev";
+
+/* Live band events */
+"events" = "Events";
+"live band events" = "Live band events";
+"waiting for band" = "Waiting for band";
+"display paused" = "Display paused";
+"listening" = "Listening";
+"all" = "All";
+"thumb" = "Thumb";
+"index" = "Index";
+"middle" = "Middle";
+"other" = "Other";
+"filter by finger" = "Filter by finger";
+"resume list" = "Resume";
+"pause list" = "Pause";
+"received" = "Received";
+"finger" = "Finger";
+"action" = "Action";
+"derived action" = "Derived action";
+"synthetic" = "Synthetic";
+"latest 100 gesture packets, newest first. leaving this page clears the list." = "The latest 100 gesture events appear newest first. Leaving this page clears the list.";
+"Mac controls are on. pausing the list does not pause shortcuts." = "Mac controls are on. Pausing the list keeps shortcuts active.";
+"Mac controls are paused. you can still see incoming events." = "Mac controls are off. You can still see incoming events.";
+"connect your band to see gesture events." = "Connect your band to see gesture events.";
+"resume the list to see new events." = "Select Resume to see new events.";
+"no events match this finger yet." = "No events match this filter yet.";
+"tap your index finger and thumb together to see the first event." = "Tap your index finger and thumb together to see the first event.";
+"clear" = "Clear";

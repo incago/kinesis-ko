@@ -89,7 +89,6 @@
 
 /* Gesture controls */
 "your gestures" = "내 제스처";
-"nothing assigned yet. pick actions under gestures." = "제스처 탭에서 동작을 지정하세요.";
 "close this window. kinesis stays in your menu bar." = "창을 닫아도 메뉴 막대에서 계속 실행됩니다.";
 "paused ·" = "일시 정지 ·";
 "swipe left" = "왼쪽 스와이프";
@@ -127,19 +126,14 @@
 "tap" = "탭";
 "turn" = "회전";
 "a shortcut at your fingertips." = "방향별 단축키";
-"taps, and one hold." = "탭과 길게 누르기";
 "turn it just a little." = "손목으로 조절하기";
 "slide your thumb across your index finger in any direction." = "엄지로 검지 옆면을 원하는 방향으로 쓸어 보세요.";
-"tap your thumb to your index or middle finger, or hold it on the middle one." = "엄지를 검지나 중지에 가볍게 맞대거나 중지에 길게 대세요.";
-"pinch thumb and index, then turn your wrist. release to reset." = "엄지와 검지를 맞대고 손목을 돌리세요. 손가락을 떼면 조절이 끝납니다.";
 "sensitivity" = "감도";
 "more precise" = "정밀하게";
 "less movement" = "작은 움직임으로";
 "perform a gesture and its row lights up." = "제스처를 하면 해당 항목이 강조됩니다.";
 "connect your band to try them as you edit." = "밴드를 연결하면 설정하면서 동작을 확인할 수 있습니다.";
 "desktop actions use the Mac’s Control + arrow shortcuts. window and tab actions stay in the current app." = "데스크탑 전환에는 Control과 방향키를 사용합니다. 창과 탭은 현재 앱 안에서 전환됩니다.";
-"single taps and the hold start unassigned. holding the index finger is the dial, so only the middle finger has a hold." = "한 번 탭과 길게 누르기는 기본 동작이 없습니다. 검지를 길게 누르면 회전 조절이 시작되므로 중지에만 길게 누르기를 지정할 수 있습니다.";
-"volume follows your audio output, including AirPods. brightness controls your Mac’s display; external displays may not respond. pinch again after changing settings." = "현재 오디오 출력의 음량을 조절합니다. 외장 모니터는 밝기 조절이 안 될 수 있습니다. 설정을 바꾼 뒤 다시 핀치하세요.";
 
 /* Setup */
 "set up later" = "나중에 설정";
@@ -340,3 +334,58 @@
 "the band took too long to respond. try reconnecting." = "밴드 응답 시간이 초과되었습니다. 연결을 다시 시도하세요.";
 "Allow Bluetooth access for Kinesis in System Settings" = "시스템 설정 → 개인정보 보호 및 보안 → Bluetooth에서 Kinesis를 허용하세요.";
 "allow bluetooth access for kinesis in system settings" = "시스템 설정 → 개인정보 보호 및 보안 → Bluetooth에서 Kinesis를 허용하세요.";
+
+/* Pinch and turn */
+"index turn" = "검지 회전";
+"middle turn" = "중지 회전";
+"index hold" = "검지 길게 누르기";
+"reverse" = "방향 반전";
+"scroll" = "세로 스크롤";
+"horizontal scroll" = "가로 스크롤";
+"zoom" = "확대·축소";
+"tabs" = "탭 전환";
+"windows" = "창 전환";
+"desktops" = "데스크탑 전환";
+"scroll up" = "위로 스크롤";
+"scroll down" = "아래로 스크롤";
+"scroll left" = "왼쪽으로 스크롤";
+"scroll right" = "오른쪽으로 스크롤";
+"zoom in" = "확대";
+"zoom out" = "축소";
+"taps and holds" = "탭과 길게 누르기";
+"tap, double tap or hold your thumb against your index or middle finger." = "엄지를 검지나 중지에 한 번 또는 두 번 맞대거나 길게 누르세요.";
+"pinch your index or middle finger, then turn your wrist. release to stop." = "엄지를 검지나 중지에 맞대고 손목을 돌리세요. 손가락을 떼면 멈춥니다.";
+"when turn is assigned, a stationary hold fires on release. turning cancels the hold." = "회전 동작이 지정된 손가락은 돌리지 않고 가만히 누른 뒤 뗄 때 길게 누르기가 실행됩니다.";
+"pinch again after changing settings. zoom uses app shortcuts. external displays may not support brightness." = "설정을 바꾼 뒤에는 다시 핀치하세요. 확대·축소는 앱 단축키를 사용합니다. 외장 모니터는 밝기 조절이 안 될 수 있습니다.";
+"macOS couldn't create the scroll event" = "macOS에서 스크롤 이벤트를 만들지 못했습니다.";
+
+/* Development build */
+"open kinesis dev" = "Kinesis Dev 열기";
+"quit kinesis dev" = "Kinesis Dev 종료";
+
+/* Live band events */
+"events" = "이벤트";
+"live band events" = "실시간 밴드 이벤트";
+"waiting for band" = "연결 대기 중";
+"display paused" = "표시 일시 정지";
+"listening" = "수신 중";
+"all" = "전체";
+"thumb" = "엄지";
+"index" = "검지";
+"middle" = "중지";
+"other" = "기타";
+"filter by finger" = "손가락별 필터";
+"resume list" = "계속 보기";
+"pause list" = "표시 정지";
+"received" = "수신 시각";
+"finger" = "손가락";
+"action" = "기본 동작";
+"derived action" = "파생 동작";
+"synthetic" = "합성 이벤트";
+"latest 100 gesture packets, newest first. leaving this page clears the list." = "최근 제스처 이벤트 100개를 최신순으로 표시합니다. 이 화면을 나가면 목록이 지워집니다.";
+"Mac controls are on. pausing the list does not pause shortcuts." = "Mac 제어가 켜져 있습니다. 표시를 정지해도 단축키는 계속 실행됩니다.";
+"Mac controls are paused. you can still see incoming events." = "Mac 제어가 꺼져 있어도 이벤트를 볼 수 있습니다.";
+"connect your band to see gesture events." = "밴드를 연결하면 제스처 이벤트가 표시됩니다.";
+"resume the list to see new events." = "계속 보기를 누르면 새 이벤트가 표시됩니다.";
+"no events match this finger yet." = "이 필터에 해당하는 이벤트가 아직 없습니다.";
+"tap your index finger and thumb together to see the first event." = "엄지와 검지를 가볍게 맞대 보세요. 첫 이벤트가 여기에 표시됩니다.";

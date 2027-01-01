@@ -14,13 +14,14 @@ enum WorkspaceSize {
 }
 
 enum AppPage: String, CaseIterable, Identifiable {
-    case overview, gestures, band, readings, cursor, write
+    case overview, gestures, events, band, readings, cursor, write
     var id: String { rawValue }
 
     var symbol: String {
         switch self {
         case .overview: "house"
         case .gestures: "hand.tap"
+        case .events: "list.bullet.rectangle"
         case .band: "applewatch.side.right"
         case .readings: "waveform.path.ecg"
         case .cursor: "cursorarrow.motionlines"
@@ -101,6 +102,7 @@ struct MainView: View {
                 switch page {
                 case .overview: OverviewPage(model: model, viewport: size)
                 case .gestures: GesturesPage(model: model)
+                case .events: EventsPage(model: model, viewportHeight: size.height)
                 case .band: BandPage(model: model)
                 case .readings: ReadingsPage(model: model)
                 case .cursor: CursorPage(model: model)

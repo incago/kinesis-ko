@@ -24,9 +24,30 @@ enum PairRoute: Equatable {
     case none, scanning, connecting, enrolling
 }
 
+struct DialSettings {
+    var target: DialTarget
+    var sensitivity: Double
+    var reversed: Bool
+
+    init(_ key: String, defaults: UserDefaults, fallback: DialTarget) {
+        target = defaults.string(forKey: key + "Target").flatMap(DialTarget.init(rawValue:)) ?? fallback
+        let value = defaults.double(forKey: key + "Sensitivity")
+        sensitivity = (0.5...4).contains(value) ? value : 1
+        reversed = defaults.bool(forKey: key + "Reversed")
+    }
+
+    func save(_ key: String, defaults: UserDefaults) {
+        defaults.set(target.rawValue, forKey: key + "Target")
+        defaults.set(sensitivity, forKey: key + "Sensitivity")
+        defaults.set(reversed, forKey: key + "Reversed")
+    }
+}
+
 @MainActor
 final class BandModel: ObservableObject {
     let dialTurns = PassthroughSubject<Double, Never>()
+    /// No replay or history outside the events page. Include even unmapped and synthetic packets.
+    let incomingGestures = PassthroughSubject<BandGesture, Never>()
     @Published private(set) var devices: [BandDevice] = []
     @Published private(set) var discoveredAddresses: Set<String> = []
     @Published var selectedAddress = "" {
@@ -73,7 +94,9 @@ final class BandModel: ObservableObject {
     @Published private(set) var totalGestureCount = 0
     @Published private(set) var recognizedGesture: RecognizedGesture?
     @Published private(set) var lastAction = "Controls are paused"
-    @Published private(set) var dialEngaged = false
+    @Published private(set) var dialFinger: DialFinger?
+    var dialEngaged: Bool { dialFinger != nil }
+    var activeDial: DialSettings { dialFinger == .middle ? middleDial : indexDial }
     @Published private(set) var pinchedFinger: String?
     // A pinch on the finger bound to the air cursor switch, waiting to be told apart from a click.
     private var switchPending: BandGesture?
@@ -82,16 +105,21 @@ final class BandModel: ObservableObject {
     private var switchWait: Task<Void, Never>?
     /// Turns handwriting on or off, for a gesture bound to it. Dev builds set it.
     var onToggleHandwriting: (() -> Void)?
-    @Published var tapMappings: [TapGesture: MacAction] = [.indexTap: .none, .indexDoubleTap: .playPause, .middleTap: .none, .middleDoubleTap: .mute, .middleHold: .none] {
+    @Published var tapMappings: [TapGesture: MacAction] = [.indexTap: .none, .indexDoubleTap: .playPause, .middleTap: .none, .middleDoubleTap: .mute, .indexHold: .none, .middleHold: .none] {
         didSet {
+            cancelDial()
+            // Preserve the chosen dial across the first hold assignment on this Mac.
+            if oldValue[.middleHold] != tapMappings[.middleHold] {
+                middleDial.save("middleDial", defaults: defaults)
+            }
             defaults.set(Dictionary(uniqueKeysWithValues: tapMappings.map { ($0.key.rawValue, $0.value.rawValue) }), forKey: "tapMappings")
         }
     }
-    @Published var dialTarget = DialTarget.volume {
-        didSet { defaults.set(dialTarget.rawValue, forKey: "dialTarget"); resetDial() }
+    @Published var indexDial: DialSettings {
+        didSet { indexDial.save("dial", defaults: defaults); cancelDial() }
     }
-    @Published var dialSensitivity = 1.0 {
-        didSet { defaults.set(dialSensitivity, forKey: "dialSensitivity"); resetDial() }
+    @Published var middleDial: DialSettings {
+        didSet { middleDial.save("middleDial", defaults: defaults); cancelDial() }
     }
     @Published var error: String?
     @Published var developerMode = false {
@@ -509,10 +537,7 @@ final class BandModel: ObservableObject {
     private var dialGate = ActionGate(minimumInterval: 0)
     private var dialRouter = DialRouter()
     private var dialArmed = false
-    private var lastDialAction = -Double.infinity
-    /// Letting go of a turn looks like a tap to the band. These tell the two apart.
-    private var dialTurned = false
-    private var dialEndedAt = -Double.infinity
+    private var pinchActions = PinchActions()
     private var heartbeat: Double?
     @Published private(set) var charging: Bool?
     private var started = 0.0
@@ -624,6 +649,10 @@ final class BandModel: ObservableObject {
          cursorPacing: Double = PointerPacer.playbackSeconds,
          cursorFrames: CursorFrames = .display,
          cursorTuning: AirPointer.Tuning = .init()) {
+        indexDial = DialSettings("dial", defaults: defaults, fallback: .volume)
+        let savedHold = defaults.dictionary(forKey: "tapMappings")?["middleHold"] as? String
+        let hasHold = (savedHold.flatMap(MacAction.init(rawValue:)) ?? .none) != .none
+        middleDial = DialSettings("middleDial", defaults: defaults, fallback: hasHold ? .none : .scroll)
         self.clock = clock
         cursorPacer = PointerPacer(seconds: cursorPacing)
         self.cursorFrames = cursorFrames
@@ -684,9 +713,6 @@ final class BandModel: ObservableObject {
                 if let tap = TapGesture(rawValue: key), let action = MacAction(rawValue: value) { tapMappings[tap] = action }
             }
         }
-        if let saved = defaults.string(forKey: "dialTarget"), let target = DialTarget(rawValue: saved) { dialTarget = target }
-        let sensitivity = defaults.double(forKey: "dialSensitivity")
-        if (0.5...4).contains(sensitivity) { dialSensitivity = sensitivity }
         refreshIdentity()
         // Observers don't run during init, so apply what they would have.
         loadPointerReach()
@@ -1102,7 +1128,7 @@ final class BandModel: ObservableObject {
         guard live else { return }
         automaticStartPending = false
         gate.arm(at: clock())
-        resetDial()
+        cancelDial()
         controlsEnabled = true
         error = nil
         lastAction = "Ready for your next gesture"
@@ -1140,10 +1166,7 @@ final class BandModel: ObservableObject {
         cursorPressedFingers = Set(pinchedFinger.map { [$0] } ?? [])
         cursorArmedAt = enabled ? clock() : .infinity
         router.reset()
-        resetDial()
-        dialEngaged = false
-        dialTurned = false
-        dialEndedAt = clock()
+        cancelDial()
         if controlsEnabled { gate.arm(at: clock()) }
         lastAction = enabled ? "Air cursor on · Escape to stop" : "Air cursor off"
     }
@@ -1268,11 +1291,16 @@ final class BandModel: ObservableObject {
         dialRouter.reset()
     }
 
+    private func cancelDial() {
+        pinchActions.end(at: clock())
+        dialFinger = nil
+        resetDial()
+    }
+
     private func suspendActions() {
         setAirCursorEnabled(false)
         gate.pause()
-        resetDial()
-        dialEngaged = false
+        cancelDial()
         pinchedFinger = nil
     }
 
@@ -1522,6 +1550,31 @@ final class BandModel: ObservableObject {
         }
     }
 
+    private func recognize(_ gesture: RecognizedGesture, at time: Double, now: Double) {
+        let action: MacAction
+        lastDirection = nil
+        switch gesture {
+        case .swipe(let direction):
+            lastDirection = direction
+            action = mappings[direction] ?? .none
+        case .tap(let tap): action = tapMappings[tap] ?? .none
+        }
+        // The bound gesture must still be able to exit handwriting.
+        if modelCaptureStatus.active && action == .toggleHandwriting {
+            recognizedGesture = gesture
+            onToggleHandwriting?()
+            return
+        }
+        if airCursorEnabled { steadyCursor(until: now + 0.12) }
+        lastGesture = gesture.label
+        recognizedGesture = gesture
+        gestureCount += 1
+        totalGestureCount += 1
+        guard controlsEnabled, action != .none,
+              gate.allows(eventTime: time, now: now, live: live, trusted: controls.trusted) else { return }
+        dispatch(action)
+    }
+
     private func receive(_ event: BandEvent) {
         let now = clock()
         #if KINESIS_DEV
@@ -1668,13 +1721,16 @@ final class BandModel: ObservableObject {
         case .dataSeen:
             markDataArrived(at: event.receivedAt)
         case .gesture(let message):
-            guard wantsConnection, !sleeping, now - message.receivedAt <= 0.35, now - message.receivedAt >= -0.1 else { return }
+            guard wantsConnection, !sleeping else { return }
+            incomingGestures.send(message)
+            guard now - message.receivedAt <= 0.35, now - message.receivedAt >= -0.1 else { return }
             markDataArrived(at: message.receivedAt)
             receivedInput()
             guard pendingHand == nil else { return }
             // Gestures share one pipe with motion, so they are exactly as late as the
             // motion around them. A pinch from seconds ago must not click now.
             if linkIsLate(at: now) {
+                cancelDial()
                 if heldButton?.finger == message.finger { releaseHeldButton() }
                 // Forget this finger's pinch too: a dropped release would otherwise swallow the next press.
                 cursorPressedFingers.remove(message.finger)
@@ -1696,78 +1752,44 @@ final class BandModel: ObservableObject {
             }
             if !message.synthetic, ["index", "middle"].contains(message.finger) {
                 let finger = message.finger
-                let actions = [message.derivedAction, message.action]
-                if actions.contains(where: { ["press", "hold", "buttonPress", "buttonHold"].contains($0) }), pinchedFinger != finger {
-                    pinchedFinger = finger
-                } else if actions.contains(where: { ["release", "buttonRelease", "buttonHoldRelease"].contains($0) }), pinchedFinger == finger {
-                    pinchedFinger = nil
+                if message.isRelease {
+                    if pinchedFinger == finger { pinchedFinger = nil }
+                } else if message.isPress || message.action == "hold" || message.derivedAction == "buttonHold" {
+                    if pinchedFinger != finger { pinchedFinger = finger }
                 }
             }
-            guard let gesture = router.gesture(from: message, now: now) else { return }
-            // The band keeps recognizing gestures while it runs another model, as its
-            // handwriting one, though controls are paused. The gesture bound to handwriting
-            // still works then, so writing can end the way it started.
-            if modelCaptureStatus.active {
-                connectionLog.info("Gesture during a band model recording: \(gesture.label, privacy: .public)")
-                let bound: MacAction = switch gesture {
-                case .swipe(let direction): mappings[direction] ?? .none
-                case .tap(let tap): tapMappings[tap] ?? .none
-                }
-                if bound == .toggleHandwriting {
-                    recognizedGesture = gesture
-                    onToggleHandwriting?()
-                    return
-                }
-            }
-            if airCursorEnabled { steadyCursor(until: now + 0.12) }
-            let action: MacAction
-            switch gesture {
-            case .swipe(let direction):
-                lastDirection = direction
-                action = mappings[direction] ?? .none
-            case .tap(let tap):
-                lastDirection = nil
-                // Releasing a wrist turn must not also trigger an index-tap assignment.
-                guard tap.finger != "index" || (now - lastDialAction > 0.6 && now - dialEndedAt > 0.7) else { return }
-                action = tapMappings[tap] ?? .none
-            }
-            lastGesture = gesture.label
-            recognizedGesture = gesture
-            gestureCount += 1
-            totalGestureCount += 1
-            guard controlsEnabled, action != .none,
-                  gate.allows(eventTime: message.receivedAt, now: now, live: live, trusted: controls.trusted) else {
-                return
-            }
-            dispatch(action)
-        case .dialState(let engaged):
-            guard !airCursorEnabled, pointerCalibration == nil else { return }
-            guard live, pendingHand == nil, abs(now - event.receivedAt) <= 0.35, !linkIsLate(at: now) else { resetDial(); return }
-            // A pinch that turned has just ended: the release is not a tap.
-            if !engaged && dialTurned { dialEndedAt = now }
-            dialTurned = false
-            dialEngaged = engaged
+            let candidate = router.gesture(from: message, now: now)
+            let dial = message.finger == "middle" ? middleDial : indexDial
+            guard let gesture = pinchActions.resolve(candidate, message: message,
+                dialEnabled: dial.target != .none && !modelCaptureStatus.active, now: now) else { return }
+            recognize(gesture, at: message.receivedAt, now: now)
+        case .dialState(let finger):
+            guard !airCursorEnabled, pointerCalibration == nil, !modelControlsUnavailable,
+                  live, pendingHand == nil, abs(now - event.receivedAt) <= 0.35, !linkIsLate(at: now),
+                  let finger else { cancelDial(); return }
             resetDial()
-            if dialEngaged && controlsEnabled {
+            if finger == .middle && (middleDial.target == .none || showingSetup) { return }
+            dialFinger = finger
+            if controlsEnabled {
                 dialArmed = true
                 dialGate.arm(at: event.receivedAt)
             }
         case .dialTurn(let rotation):
-            guard !airCursorEnabled, pointerCalibration == nil else { return }
-            guard live, handConfirmed, dialEngaged, abs(now - event.receivedAt) <= 0.35, rotation.isFinite else { return }
-            guard !linkIsLate(at: now) else { resetDial(); dialEngaged = false; return }
-            // The same intended turn produced the opposite gyro sign on the left wrist.
+            guard !airCursorEnabled, pointerCalibration == nil, !modelControlsUnavailable,
+                  live, handConfirmed, let dialFinger else { return }
+            guard abs(now - event.receivedAt) <= 0.35, rotation.isFinite,
+                  !linkIsLate(at: now) else { cancelDial(); return }
+            let dial = activeDial
             let delta = bandHand == .left ? -rotation : rotation
-            dialTurned = true
+            if dial.target != .none { pinchActions.turn(dialFinger) }
             dialTurns.send(delta)
-            guard controlsEnabled, dialArmed, dialTarget != .none,
+            guard controlsEnabled, dialArmed, dial.target != .none,
                   dialGate.allows(eventTime: event.receivedAt, now: now, live: live, trusted: controls.trusted) else { return }
-            let steps = dialRouter.turn(delta: delta, sensitivity: dialSensitivity, now: now)
+            let steps = dialRouter.turn(delta: delta / dial.target.travel, sensitivity: dial.sensitivity, now: now)
             guard steps != 0 else { return }
-            lastDialAction = now
             lastGesture = steps > 0 ? "Wrist turn +" : "Wrist turn −"
             lastDirection = nil
-            dispatch(dialTarget.action(increasing: steps > 0), count: abs(steps))
+            dispatch(dial.target.action(increasing: (steps > 0) != dial.reversed), count: abs(steps))
         case .orientation(let timestamp, let values):
             guard let aim = ForearmAim(quaternion: values, axis: ForearmAim.forearmAxis(for: bandHand)) else { return }
             let delay = measureLinkDelay(band: timestamp, host: event.receivedAt)
@@ -2082,8 +2104,7 @@ final class BandModel: ObservableObject {
         setAirCursorEnabled(false)
         pointerCalibrationProblem = nil
         calibrationPinchDown = pinchedFinger != nil
-        resetDial()
-        dialEngaged = false
+        cancelDial()
         pointerCalibration = PointerCalibration()
         lastAction = "Calibrating the air cursor · Escape to stop"
     }

@@ -23,59 +23,86 @@ struct GesturesPage: View {
             PillTray(options: ["swipe", "tap", "turn"].map { Choice($0, $0) }, selection: family,
                      select: { family = $0 }, label: "Gesture family").reveal(1)
             VStack(alignment: .leading, spacing: 7) {
-                Text(LocalizedStringKey(family == "swipe" ? "a shortcut at your fingertips." : family == "tap" ? "taps, and one hold." : "turn it just a little."))
-                    .font(KinesisType.headline).tracking(-0.4)
-                Text(LocalizedStringKey(family == "swipe" ? "slide your thumb across your index finger in any direction." : family == "tap" ? "tap your thumb to your index or middle finger, or hold it on the middle one." : "pinch thumb and index, then turn your wrist. release to reset."))
+                Text(LocalizedStringKey(heading)).font(KinesisType.headline).tracking(-0.4)
+                Text(LocalizedStringKey(instruction))
                     .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }.reveal(2)
             GestureLight(model: model) { fires in
-            VStack(spacing: 2) {
-                if family == "swipe" {
-                    ForEach(SwipeDirection.allCases) { direction in
-                        assignment(direction.label, symbol: direction.symbol, last: direction == SwipeDirection.allCases.last,
-                                   trigger: fires[.swipe(direction)] ?? 0,
-                                   selection: model.mappings[direction] ?? .none) { model.mappings[direction] = $0 }
-                    }
-                } else if family == "tap" {
-                    ForEach(TapGesture.allCases) { tap in
-                        assignment(tap.label, symbol: tap.symbol, last: tap == TapGesture.allCases.last,
-                                   trigger: fires[.tap(tap)] ?? 0,
-                                   selection: model.tapMappings[tap] ?? .none) { model.tapMappings[tap] = $0 }
-                    }
-                } else {
-                    row(symbol: "dial.low", title: "pinch + turn", held: model.dialEngaged && model.live) {
-                        PillMenu(options: DialTarget.allCases.map { Choice($0, $0.title.lowercased()) },
-                                 selection: model.dialTarget, select: { model.dialTarget = $0 }, label: "Dial controls")
-                    }
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Text("sensitivity").font(KinesisType.body)
-                            Spacer()
-                            Text(model.dialSensitivity.formatted(.number.precision(.fractionLength(2))) + "×")
-                                .font(KinesisType.label).monospacedDigit().contentTransition(.numericText())
-                                .animation(KinesisMotion.settle, value: model.dialSensitivity)
+                VStack(spacing: 2) {
+                    if family == "swipe" {
+                        ForEach(SwipeDirection.allCases) { direction in
+                            assignment(direction.label, symbol: direction.symbol,
+                                       trigger: fires[.swipe(direction)] ?? 0,
+                                       selection: model.mappings[direction] ?? .none) { model.mappings[direction] = $0 }
                         }
-                        PillSlider(value: $model.dialSensitivity, range: 0.5...4, step: 0.25, label: "Dial sensitivity")
-                        HStack {
-                            Text("more precise")
-                            Spacer()
-                            Text("less movement")
-                        }.font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary)
-                    }.padding(.top, 18)
+                    } else if family == "tap" {
+                        ForEach(TapGesture.allCases) { tap in
+                            assignment(tap.label, symbol: tap.symbol,
+                                       trigger: fires[.tap(tap)] ?? 0,
+                                       selection: model.tapMappings[tap] ?? .none) { model.tapMappings[tap] = $0 }
+                        }
+                    } else {
+                        dial(.index, settings: $model.indexDial)
+                        Divider().padding(.vertical, 10)
+                        dial(.middle, settings: $model.middleDial)
+                    }
                 }
-            }
             }
             // A new family's rows arrive the same way a page does.
             .reveal(3).id(family).transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.1))))
-            Text(LocalizedStringKey(model.live ? "perform a gesture and its row lights up." : "connect your band to try them as you edit."))
-                .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary).padding(.top, -10).reveal(4)
-            Text(LocalizedStringKey(family == "swipe" ? "desktop actions use the Mac’s Control + arrow shortcuts. window and tab actions stay in the current app." : family == "tap" ? "single taps and the hold start unassigned. holding the index finger is the dial, so only the middle finger has a hold." : "volume follows your audio output, including AirPods. brightness controls your Mac’s display; external displays may not respond. pinch again after changing settings."))
-                .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary).lineSpacing(4).reveal(5)
+            Text(LocalizedStringKey(footnote))
+                .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary).lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true).reveal(4)
         }
         .animation(reduceMotion ? nil : KinesisMotion.settle, value: family)
     }
 
-    private func assignment(_ label: String, symbol: String, last: Bool, trigger: Int, selection: MacAction,
+    private var heading: String {
+        switch family {
+        case "swipe": "a shortcut at your fingertips."
+        case "tap": "taps and holds"
+        default: "turn it just a little."
+        }
+    }
+
+    private var instruction: String {
+        switch family {
+        case "swipe": "slide your thumb across your index finger in any direction."
+        case "tap": "tap, double tap or hold your thumb against your index or middle finger."
+        default: "pinch your index or middle finger, then turn your wrist. release to stop."
+        }
+    }
+
+    private var footnote: String {
+        switch family {
+        case "swipe": "desktop actions use the Mac’s Control + arrow shortcuts. window and tab actions stay in the current app."
+        case "tap": "when turn is assigned, a stationary hold fires on release. turning cancels the hold."
+        default: "pinch again after changing settings. zoom uses app shortcuts. external displays may not support brightness."
+        }
+    }
+
+    private func dial(_ finger: DialFinger, settings: Binding<DialSettings>) -> some View {
+        let title = finger.rawValue + " turn"
+        return VStack(spacing: 8) {
+            row(symbol: "dial.low", title: title, held: model.dialFinger == finger && model.live) {
+                PillMenu(options: DialTarget.allCases.map { Choice($0, $0.title.lowercased()) },
+                         selection: settings.target.wrappedValue, select: { settings.target.wrappedValue = $0 }, label: title)
+            }
+            if settings.wrappedValue.target != .none {
+                HStack(spacing: 12) {
+                    Text("sensitivity")
+                    PillSlider(value: settings.sensitivity, range: 0.5...4, step: 0.25, label: title + " sensitivity")
+                    Text(settings.wrappedValue.sensitivity.formatted(.number.precision(.fractionLength(2))) + "×")
+                        .monospacedDigit().frame(width: 54)
+                    Text("reverse")
+                    Toggle("reverse", isOn: settings.reversed).toggleStyle(KinesisToggleStyle())
+                }.font(KinesisType.label).padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func assignment(_ label: String, symbol: String, trigger: Int, selection: MacAction,
                             select: @escaping (MacAction) -> Void) -> some View {
         row(symbol: symbol, title: label.lowercased(), trigger: trigger) {
             PillMenu(options: actions, selection: selection, select: select, label: label)

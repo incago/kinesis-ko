@@ -91,9 +91,31 @@ struct MacShortcuts: MacControls {
     func post(_ action: MacAction) throws {
         guard action != .none else { return }
         guard trusted else { throw KinesisError(message: "Allow Kinesis in Accessibility to use Mac controls.") }
+        if let scroll = try Self.scrollEvent(for: action) {
+            scroll.post(tap: .cghidEventTap)
+            return
+        }
         let (down, up) = try Self.events(for: action)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
+    }
+
+    static func scrollEvent(for action: MacAction) throws -> CGEvent? {
+        let vertical: Int32, horizontal: Int32
+        switch action {
+        case .scrollUp: (vertical, horizontal) = (1, 0)
+        case .scrollDown: (vertical, horizontal) = (-1, 0)
+        case .scrollLeft: (vertical, horizontal) = (0, 1)
+        case .scrollRight: (vertical, horizontal) = (0, -1)
+        default: return nil
+        }
+        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+                                  wheel1: vertical, wheel2: horizontal, wheel3: 0) else {
+            throw KinesisError(message: "macOS couldn't create the scroll event")
+        }
+        event.flags = []
+        event.setIntegerValueField(.eventSourceUserData, value: shortcutEventTag)
+        return event
     }
 
     static func events(for action: MacAction) throws -> (CGEvent, CGEvent) {

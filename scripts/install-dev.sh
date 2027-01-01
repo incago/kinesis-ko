@@ -25,6 +25,6 @@ if pgrep -x Kinesis >/dev/null; then
 fi
 
 rm -rf "$target"
-ditto dist/Kinesis.app "$target"
+ditto "dist/Kinesis Dev.app" "$target"
 open "$target"
 printf 'Installed %s from %s (%s)\n' "$target" "$(git branch --show-current)" "$(git rev-parse --short HEAD)"

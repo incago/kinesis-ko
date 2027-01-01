@@ -62,9 +62,9 @@ struct BandPane: View {
                 KinesisMark(size: CGSize(width: 21, height: 19))
                 Text("kinesis").font(.system(size: 17, weight: .semibold, design: .rounded))
                     .tracking(-0.4).lineLimit(1).minimumScaleFactor(0.8).padding(.leading, 6)
-                #if KINESIS_DEV
-                Text("dev").font(.system(size: 9, weight: .bold)).foregroundStyle(KinesisStyle.accent)
-                #endif
+                if Bundle.kinesisName == "Kinesis Dev" {
+                    Text("Dev").font(.system(size: 9, weight: .bold)).foregroundStyle(KinesisStyle.accent)
+                }
                 Spacer(minLength: 2)
                 LanguageMenu()
                 AppearanceMenu(compact: true)

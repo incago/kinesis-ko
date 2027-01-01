@@ -71,7 +71,7 @@ struct OverviewPage: View {
     private var handHighlight: HandHighlight {
         guard model.live else { return .none }
         if let finger = model.pinchedFinger { return finger == "middle" ? .middle : .index }
-        if model.dialEngaged { return .index }
+        if let finger = model.dialFinger { return finger == .middle ? .middle : .index }
         switch model.recognizedGesture {
         case .swipe: return .index
         case .tap(let tap): return tap.finger == "middle" ? .middle : .index
@@ -89,7 +89,7 @@ private struct GestureCaption: View {
     private var words: (before: String, strong: String, after: String) {
         if locale.language.languageCode?.identifier == "ko" {
             guard model.live else { return ("밴드 ", "연결 대기 중", "") }
-            if model.dialEngaged { return ("검지 ", "핀치 + 회전", "") }
+            if model.dialEngaged { return (model.dialFinger == .middle ? "중지 " : "검지 ", "핀치 + 회전", "") }
             switch model.recognizedGesture {
             case .swipe(let direction): return ("", direction.label.lowercased(), "")
             case .tap(let tap): return ("", tap.label.lowercased(), "")
@@ -97,7 +97,7 @@ private struct GestureCaption: View {
             }
         }
         guard model.live else { return ("waiting for your ", "band", "") }
-        if model.dialEngaged { return ("index pinch + ", "turn", "") }
+        if model.dialEngaged { return (model.dialFinger == .middle ? "middle pinch + " : "index pinch + ", "turn", "") }
         switch model.recognizedGesture {
         case .swipe(let direction): return ("thumb ", "swipe", " " + direction.rawValue)
         case .tap(let tap): return (tap.finger + " ", tap.motion, "")
@@ -109,7 +109,7 @@ private struct GestureCaption: View {
         guard model.live else { return nil }
         let mapped: MacAction?
         if model.dialEngaged {
-            return model.dialTarget == .none ? "unassigned" : model.dialTarget.title.lowercased()
+            return model.activeDial.target == .none ? "unassigned" : model.activeDial.target.title.lowercased()
         }
         switch model.recognizedGesture {
         case .swipe(let direction): mapped = model.mappings[direction]
@@ -148,39 +148,35 @@ private struct GestureCaption: View {
 
 /// Your mappings at a glance. A row flashes the moment you perform its gesture,
 /// so the page answers "did the Mac get that?" without a word.
-private struct GestureMap: View {
+struct GestureMap: View {
     @ObservedObject var model: BandModel
 
-    private struct Entry: Identifiable {
+    struct Entry: Identifiable {
         let id: String
         let symbol: String
         let gesture: String
-        let action: String
-        var assigned = true
+        let action: String?
         var fired: RecognizedGesture?
         var held = false
     }
 
-    private var entries: [Entry] {
+    var entries: [Entry] {
         var rows: [Entry] = []
         for direction in SwipeDirection.allCases {
             let action = model.mappings[direction] ?? .none
-            guard action != .none else { continue }
             rows.append(Entry(id: direction.rawValue, symbol: direction.symbol, gesture: direction.label.lowercased(),
-                              action: action.title.lowercased(), fired: .swipe(direction)))
+                              action: action == .none ? nil : action.title.lowercased(), fired: .swipe(direction)))
         }
         for tap in TapGesture.allCases {
             let action = model.tapMappings[tap] ?? .none
-            // A hold is deliberate, so it has a row even before it has an action. Single
-            // taps happen by accident, so they stay out until you give them one.
-            guard action != .none || tap == .middleHold else { continue }
             rows.append(Entry(id: tap.rawValue, symbol: tap.symbol, gesture: tap.label.lowercased(),
-                              action: action == .none ? "unassigned" : action.title.lowercased(),
-                              assigned: action != .none, fired: .tap(tap)))
+                              action: action == .none ? nil : action.title.lowercased(), fired: .tap(tap)))
         }
-        if model.dialTarget != .none {
-            rows.append(Entry(id: "dial", symbol: "dial.low", gesture: "pinch + turn",
-                              action: model.dialTarget.title.lowercased(), held: model.dialEngaged && model.live))
+        for finger in DialFinger.allCases {
+            let dial = finger == .index ? model.indexDial : model.middleDial
+            rows.append(Entry(id: finger.rawValue, symbol: "dial.low", gesture: finger.rawValue + " turn",
+                              action: dial.target == .none ? nil : dial.target.title.lowercased(),
+                              held: model.dialFinger == finger && model.live))
         }
         return rows
     }
@@ -188,29 +184,27 @@ private struct GestureMap: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(text: "your gestures").padding(.leading, 12)
-            if entries.isEmpty {
-                Text("nothing assigned yet. pick actions under gestures.")
-                    .font(KinesisType.caption).foregroundStyle(KinesisStyle.secondary).padding(.leading, 12)
-            }
             GestureLight(model: model) { fires in
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 4) {
                     ForEach(entries) { entry in
                         Flash(trigger: entry.fired.map { fires[$0] ?? 0 } ?? 0, held: entry.held) { glow in
-                            HStack(spacing: 10) {
+                            HStack(spacing: 6) {
                                 Image(systemName: entry.symbol).font(.system(size: 12)).frame(width: 18)
                                     .foregroundStyle(KinesisStyle.secondary)
                                     .overlay(Image(systemName: entry.symbol).font(.system(size: 12))
                                         .foregroundStyle(KinesisStyle.accent).opacity(glow))
                                 Text(LocalizedStringKey(entry.gesture)).font(KinesisType.body)
-                                Spacer(minLength: 8)
-                                Text(LocalizedStringKey(entry.action)).font(KinesisType.caption).lineLimit(1)
-                                    .foregroundStyle(KinesisStyle.secondary.opacity(entry.assigned ? 1 : 0.6))
+                                Spacer(minLength: 4)
+                                let action = LocalizedStringKey(entry.action ?? "unassigned")
+                                Text(action).font(KinesisType.caption)
+                                    .foregroundStyle(KinesisStyle.secondary.opacity(entry.action == nil ? 0.6 : 1))
                                     .overlay(alignment: .trailing) {
-                                        Text(LocalizedStringKey(entry.action)).font(KinesisType.caption).lineLimit(1)
+                                        Text(action).font(KinesisType.caption)
                                             .foregroundStyle(KinesisStyle.accent).opacity(glow)
                                     }
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 11)
+                            .lineLimit(1).minimumScaleFactor(0.85)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(KinesisStyle.accent.opacity(0.13 * glow), in: RoundedRectangle(cornerRadius: 10))
                             .background(KinesisStyle.surface.opacity(0.58), in: RoundedRectangle(cornerRadius: 10))
                             .accessibilityElement(children: .combine)

@@ -134,7 +134,7 @@ import Testing
     connection.send(.handedness(.right))
     connection.send(.connected)
     connection.send(.heartbeat)
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     connection.send(.dialTurn(4.0))
     try await waitUntil { movement == [4.0] }
     #expect(model.showingSetup)
@@ -142,7 +142,7 @@ import Testing
     #expect(model.live)
     #expect(model.dialEngaged)
     #expect(movement == [4.0])
-    connection.send(.dialState(false))
+    connection.send(.dialState(nil))
     connection.send(.dialTurn(20.0))
     connection.send(.battery(65))
     try await waitUntil { model.battery == 65 }
@@ -222,7 +222,7 @@ import Testing
     model.connect()
     connection.send(.handedness(.right))
     connection.send(.heartbeat)
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     connection.send(.dialTurn(3))
     try await waitUntil { movement == [3] }
     connection.finish(error: KinesisError(message: "Disconnected test band"))
@@ -406,7 +406,7 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     #expect(rig.controls.clicks.allSatisfy { $0.1 == 1 })
     #expect(model.totalGestureCount == 2)
     // The dial stays off, and thumb swipes keep their shortcuts.
-    rig.connection.send(.dialState(true), at: rig.clock.now)
+    rig.connection.send(.dialState(.index), at: rig.clock.now)
     rig.connection.send(.dialTurn(20), at: rig.clock.now)
     rig.gesture("thumb", "left")
     #expect(rig.controls.actions == [.previousDesktop] && !model.dialEngaged)
@@ -752,14 +752,14 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     var now = 100.0
     let model = BandModel(defaults: defaults, connection: connection, controls: controls, sessionStore: SavedSessionStore(), clock: { now })
     model.selectedAddress = "test-band"
-    model.dialTarget = target
+    model.indexDial.target = target
     var practice: [Double] = []
     let subscription = model.dialTurns.sink { practice.append($0) }
     defer { subscription.cancel() }
     model.connect()
     connection.send(.connected)
     connection.send(.heartbeat)
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     connection.send(.dialTurn(2))
     #expect(practice.isEmpty && controls.actions.isEmpty)
     connection.send(.handedness(hand))
@@ -770,8 +770,8 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     #expect(controls.actions.isEmpty)
     model.finishSetup(enableControls: true)
     now += 0.1
-    connection.send(.dialState(false), at: now)
-    connection.send(.dialState(true), at: now)
+    connection.send(.dialState(nil), at: now)
+    connection.send(.dialState(.index), at: now)
     connection.send(.dialTurn(increaseRotation), at: now)
     now += 0.1
     connection.send(.dialTurn(-increaseRotation), at: now)
@@ -844,25 +844,25 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     connection.send(.handedness(.right))
     connection.send(.connected)
     connection.send(.heartbeat)
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     model.toggleControls()
     connection.send(.dialTurn(20))
     #expect(controls.actions.isEmpty)
     func pinchAndTurn() {
         now += 1
-        connection.send(.dialState(false), at: now)
-        connection.send(.dialState(true), at: now)
+        connection.send(.dialState(nil), at: now)
+        connection.send(.dialState(.index), at: now)
         connection.send(.dialTurn(2), at: now)
     }
     pinchAndTurn()
     #expect(controls.actions == [.volumeUp])
-    model.dialTarget = .brightness
+    model.indexDial.target = .brightness
     now += 1
     connection.send(.dialTurn(20), at: now)
     #expect(controls.actions == [.volumeUp])
     pinchAndTurn()
     #expect(controls.actions == [.volumeUp, .brightnessUp])
-    model.dialSensitivity = 2
+    model.indexDial.sensitivity = 2
     now += 1
     connection.send(.dialTurn(20), at: now)
     #expect(controls.actions == [.volumeUp, .brightnessUp])
@@ -934,7 +934,7 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     connection.send(.connected)
     connection.send(.heartbeat)
     model.toggleControls()
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     connection.send(.dialTurn(2))
     #expect(controls.actions == [.volumeUp])
     notifications.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -950,7 +950,7 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     connection.send(.dialTurn(20), at: now)
     #expect(model.live && model.controlsEnabled)
     #expect(controls.actions == [.volumeUp])
-    connection.send(.dialState(true), at: now)
+    connection.send(.dialState(.index), at: now)
     connection.send(.dialTurn(2), at: now)
     #expect(controls.actions == [.volumeUp, .volumeUp])
     await model.shutdown()
@@ -981,7 +981,7 @@ private func near(_ point: CGPoint, _ x: Double, _ y: Double) -> Bool { abs(poin
     model.connect()
     connection.send(.connected)
     connection.send(.heartbeat)
-    connection.send(.dialState(true))
+    connection.send(.dialState(.index))
     now = 109
     try await waitUntil { connection.starts == 2 }
     #expect(!model.live && !model.dialEngaged)
@@ -1008,7 +1008,7 @@ func recoveryScanWaitsForShutdownAndPausesControls(streaming: Bool) async throws
         connection.send(.connected)
         connection.send(.heartbeat)
         model.toggleControls()
-        connection.send(.dialState(true))
+        connection.send(.dialState(.index))
         #expect(model.live && model.controlsEnabled && model.dialEngaged)
         #expect(model.deviceLabel(remembered) == "Meta Band · connected")
     }
@@ -1098,7 +1098,7 @@ func recoveryCancelsPendingReconnect(action: String) async throws {
     #expect(newConnection.requests.isEmpty && !reopened.wantsConnection)
     #expect(reopened.selectedAddress.isEmpty && reopened.devices.isEmpty && reopened.canScan)
     #expect(reopened.startsAutomatically && !reopened.showingSetup && reopened.bandHand == .left)
-    #expect(reopened.totalGestureCount == 0 && reopened.dialSensitivity == 2)
+    #expect(reopened.totalGestureCount == 0 && reopened.indexDial.sensitivity == 2)
     let found = BandDevice(address: UUID().uuidString, name: remembered.name, rssi: -45)
     reopened.scan()
     newConnection.send(.devices([found]))
@@ -1508,10 +1508,10 @@ private struct FakePairClient: BandPairClient {
     }
     // A pinch that turned, held a while, then let go. The band reports that release as a tap.
     now = 101
-    connection.send(.dialState(true), at: now)
+    connection.send(.dialState(.index), at: now)
     connection.send(.dialTurn(0.4), at: now)
     now = 103
-    connection.send(.dialState(false), at: now)
+    connection.send(.dialState(nil), at: now)
     now = 103.1
     tap(1)
     #expect(!controls.actions.contains(.playPause))
@@ -1521,9 +1521,9 @@ private struct FakePairClient: BandPairClient {
     #expect(controls.actions.contains(.playPause))
     // A pinch that never turned is just a tap.
     now = 106
-    connection.send(.dialState(true), at: now)
+    connection.send(.dialState(.index), at: now)
     now = 106.3
-    connection.send(.dialState(false), at: now)
+    connection.send(.dialState(nil), at: now)
     now = 106.4
     tap(3)
     #expect(controls.actions.filter { $0 == .playPause }.count == 2)

@@ -401,7 +401,7 @@ func lateSubscriptionRepliesDoNotInterruptShutdown(requestID: UInt64) throws {
 }
 
 private func engagement(_ events: [BandEvent]) -> [Bool] {
-    events.compactMap { if case .dialState(let value) = $0.payload { value } else { nil } }
+    events.compactMap { if case .dialState(let value) = $0.payload { value != nil } else { nil } }
 }
 private func movement(_ events: [BandEvent]) -> [Double] {
     events.compactMap { if case .dialTurn(let value) = $0.payload { value } else { nil } }
@@ -582,6 +582,27 @@ func nativeDecoderMatchesARecordedBandSession() throws {
     #expect(engagement(try peer.gesture(1, now: 0.32)).isEmpty)
     let fresh = try peer.spin(from: 0.33, through: 0.55)
     #expect(engagement(fresh) == [true] && !movement(fresh).isEmpty)
+}
+
+@Test func bandGesturePacketsRouteWithoutRawEMG() throws {
+    var peer = try Peer(rawEMG: false)
+    let cases: [(finger: UInt64, action: UInt64, derived: UInt64, expected: RecognizedGesture?)] = [
+        (1, 6, 0, .swipe(.up)), (1, 7, 0, .swipe(.down)),
+        (1, 8, 0, .swipe(.left)), (1, 9, 0, .swipe(.right)),
+        (2, 3, 0, .tap(.indexTap)), (2, 4, 0, .tap(.indexDoubleTap)),
+        (2, 0, 1, .tap(.indexTap)), (2, 0, 3, .tap(.indexHold)),
+        (3, 0, 1, .tap(.middleTap)), (3, 0, 2, .tap(.middleDoubleTap)),
+        (3, 0, 3, .tap(.middleHold)),
+        (4, 3, 0, nil), (5, 3, 0, nil) // notApplicable and an unknown finger
+    ]
+    for sample in cases {
+        let events = try peer.gesture(sample.action, finger: sample.finger, derived: sample.derived, now: 1)
+        let event = try #require(events.first)
+        guard case .gesture(let message) = event.payload else { Issue.record("Missing gesture"); return }
+        var router = GestureRouter()
+        #expect(router.gesture(from: message, now: event.receivedAt) == sample.expected)
+    }
+    #expect(peer.session.rawEMGFrames == 0)
 }
 
 @Test func unknownRepeatedFieldsDoNotBreakKnownGestureMessages() throws {
@@ -1027,4 +1048,35 @@ private func motionConfirmations(_ events: [BandEvent]) -> [(MotionStreams, Bool
     } catch let error as BandProtocolError {
         #expect(error.message == "Band setup scheme mismatch (expected 3, received 26)")
     }
+}
+
+@Test func middleDialRequiresAHoldAndReleasesWithoutTransferringToAnotherFinger() throws {
+    var peer = try Peer()
+    _ = try peer.spin(from: 0, through: 0.02)
+    for start in [0.03, 0.22] {
+        _ = try peer.gesture(1, finger: 3, now: start)
+        let tap = try peer.spin(from: start + 0.01, through: start + 0.13)
+        #expect(engagement(tap).isEmpty && movement(tap).isEmpty)
+        _ = try peer.gesture(2, finger: 3, now: start + 0.14)
+    }
+    _ = try peer.gesture(1, finger: 3, now: 0.40)
+    let turn = try peer.spin(from: 0.41, through: 0.67)
+    #expect(turn.contains { if case .dialState(.middle) = $0.payload { true } else { false } })
+    #expect(!movement(turn).isEmpty)
+    #expect(engagement(try peer.gesture(1, finger: 2, now: 0.68)) == [false])
+    _ = try peer.gesture(2, finger: 3, now: 0.69)
+    #expect(engagement(try peer.spin(from: 0.70, through: 1)).isEmpty)
+    _ = try peer.gesture(2, now: 1.01)
+    _ = try peer.gesture(0, finger: 3, derived: 9, now: 1.02)
+    #expect(engagement(try peer.spin(from: 1.03, through: 1.25)) == [true])
+    #expect(engagement(peer.session.tick(at: 101.61)) == [false])
+    #expect(movement(try peer.spin(from: 1.62, through: 1.9)).isEmpty)
+}
+
+@Test func aDerivedTapCarriedOnAPressDoesNotLeaveADialRunning() throws {
+    var peer = try Peer()
+    _ = try peer.spin(from: 0, through: 0.02)
+    _ = try peer.gesture(1, finger: 3, derived: 1, now: 0.03)
+    let later = try peer.spin(from: 0.04, through: 0.35)
+    #expect(engagement(later).isEmpty && movement(later).isEmpty)
 }

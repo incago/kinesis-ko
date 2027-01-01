@@ -31,6 +31,25 @@ After five seconds without a response, Kinesis KO searches for a unique matching
 
 The fork and upstream app share a bundle identifier, preferences and Keychain service names. Use one copy at a time. Signing changes may prompt you to grant permissions again. Enrolling another Mac may displace the previous owner. Avoid resetting the band or deleting an existing enrollment to troubleshoot a connection.
 
+## Live band events
+
+Connect your band and open **Events** in the sidebar. This works with developer mode and live EMG off. To experiment without triggering shortcuts, select **Pause controls** first.
+
+- Select **All** and tap your index finger against your thumb. The newest packets appear first, with the arrival time, finger, action and derived action. One gesture can produce several rows. **Other** includes unknown and unspecified fingers.
+- **Pause** skips incoming events in the list and leaves Mac controls unchanged. **Clear** resets the list and count across all filters. The page keeps only the latest 100 entries in memory and clears them when you leave or disconnect.
+
+## Turns and holds
+
+**Overview → Your gestures** always shows all 12 gestures, including four swipes and a tap, double tap, hold and turn for each of the index and middle fingers. Choose actions for **unassigned** entries under **Gestures**.
+
+Thumb swipes and index or middle finger taps, double taps and holds use gesture events from the band. Turns combine pinch events with gyroscope data. All of these work with live EMG off.
+
+In **Gestures → Turn**, choose a separate action, sensitivity and direction for each finger. Pinch your thumb and index or middle finger for about 0.2 seconds, then turn your wrist. Release to stop. Pinch again after changing settings.
+
+- Index turns keep your previous setting and default to volume. Middle turns default to vertical scrolling unless you already assigned a middle hold before upgrading. In that case middle turns start off.
+- Choose volume, brightness, vertical or horizontal scrolling, zoom, or tab, window or desktop switching. Zoom and switching depend on the shortcuts supported by the app and macOS.
+- In **Gestures → Tap**, assign taps, double taps and holds to either finger. If you assign both a turn and a hold, the hold fires when you release without turning. Air cursor clicks take priority while the cursor is active.
+
 ## Why does Kinesis need a Meta sign-in?
 
 **Meta authorizes a new owner registration.** Bluetooth pairing establishes a connection between the Mac and the band. Before the band sends gesture input, Kinesis also has to prove that it holds the registered owner's key.
@@ -106,6 +125,8 @@ swift test --no-parallel
 ./scripts/build.sh
 open dist/Kinesis.app
 ```
+
+When granting Accessibility access, select the app at its build path. The standard build produces `dist/Kinesis.app`, local previews (`--stage-only`) produce `dist/preview/Kinesis Dev.app`, and developer builds (`--dev`) produce `dist/Kinesis Dev.app`. These apps share a bundle identifier and band enrollment. Run one at a time.
 
 For a distribution build without a personal signing identity, use `KINESIS_PUBLIC_BUILD=1 ./scripts/build.sh`. This removes local debug paths and selects ad hoc signing.
 

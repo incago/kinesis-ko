@@ -2,6 +2,14 @@ import AppKit
 import SwiftUI
 
 extension Bundle {
+    static var kinesisName: String {
+        #if KINESIS_DEV
+        "Kinesis Dev"
+        #else
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Kinesis"
+        #endif
+    }
+
     static let kinesis = Bundle.main.url(forResource: "Kinesis_Kinesis", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? Bundle.module
 }
 
@@ -59,7 +67,7 @@ struct KinesisApp: App {
     @AppStorage(AppLanguage.key) private var language = AppLanguage.korean
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     var body: some Scene {
-        Window("Kinesis", id: "main") {
+        Window(Bundle.kinesisName, id: "main") {
             MainView(model: delegate.model).environment(\.locale, language.locale)
         }
         .defaultSize(width: WorkspaceSize.standard.width, height: WorkspaceSize.standard.height)
@@ -79,7 +87,7 @@ private struct MenuBarLabel: View {
     @ObservedObject var model: BandModel
     var body: some View {
         Image(nsImage: model.live && model.controlsEnabled ? Self.live : Self.idle)
-            .accessibilityLabel(model.live && model.controlsEnabled ? "Kinesis, controls live" : "Kinesis")
+            .accessibilityLabel(Text(verbatim: Bundle.kinesisName + (model.live && model.controlsEnabled ? ", controls live" : "")))
     }
 
     // Drawn once each. The model publishes on every gesture, and the mark never changes.
@@ -132,8 +140,10 @@ private struct BandMenu: View {
             #endif
         }
         Divider()
-        Button("open kinesis") { open() }
-        Button("quit kinesis") { NSApp.terminate(nil) }.keyboardShortcut("q")
+        let dev = Bundle.kinesisName == "Kinesis Dev"
+        Button(dev ? LocalizedStringKey("open kinesis dev") : "open kinesis") { open() }
+        Button(dev ? LocalizedStringKey("quit kinesis dev") : "quit kinesis") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
     }
 
     private func open() {

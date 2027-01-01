@@ -29,7 +29,7 @@ public struct BandEvent: Sendable {
         case firmwareStatus(FirmwareStatus?)
         case activeMode(ActiveModeStatus)
         case gesture(BandGesture)
-        case dialState(Bool)
+        case dialState(DialFinger?)
         case dialTurn(Double)
         case gyro(timestamp: UInt64, values: SIMD3<Double>)
         /// The band confirmed (or refused, or never answered) a change of motion streams.
@@ -153,15 +153,14 @@ public enum RecognizedGesture: Hashable, Sendable {
 }
 
 public enum TapGesture: String, CaseIterable, Identifiable, Sendable {
-    // An index hold is the dial, so only the middle finger has a hold of its own.
-    case indexTap, indexDoubleTap, middleTap, middleDoubleTap, middleHold
+    case indexTap, indexDoubleTap, middleTap, middleDoubleTap, indexHold, middleHold
     public var id: String { rawValue }
-    public var finger: String { self == .indexTap || self == .indexDoubleTap ? "index" : "middle" }
+    public var finger: String { self == .indexTap || self == .indexDoubleTap || self == .indexHold ? "index" : "middle" }
     public var action: String {
         switch self {
         case .indexTap, .middleTap: "tap"
         case .indexDoubleTap, .middleDoubleTap: "doubletap"
-        case .middleHold: "hold"
+        case .indexHold, .middleHold: "hold"
         }
     }
     /// The motion in plain words: tap, double tap, or hold.
@@ -170,14 +169,34 @@ public enum TapGesture: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum DialTarget: String, CaseIterable, Identifiable, Sendable {
-    case none, volume, brightness
+    case none, volume, brightness, scroll, horizontalScroll, zoom, tabs, windows, desktops
     public var id: String { rawValue }
-    public var title: String { self == .none ? "No action" : rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .none: "No action"
+        case .horizontalScroll: "Horizontal scroll"
+        default: rawValue.capitalized
+        }
+    }
+    /// Switching workspaces and zooming need more travel than scrolling.
+    public var travel: Double {
+        switch self {
+        case .tabs, .windows, .desktops: 6
+        case .zoom: 3
+        default: 1
+        }
+    }
     public func action(increasing: Bool) -> MacAction {
         switch self {
         case .none: .none
         case .volume: increasing ? .volumeUp : .volumeDown
         case .brightness: increasing ? .brightnessUp : .brightnessDown
+        case .scroll: increasing ? .scrollDown : .scrollUp
+        case .horizontalScroll: increasing ? .scrollRight : .scrollLeft
+        case .zoom: increasing ? .zoomIn : .zoomOut
+        case .tabs: increasing ? .nextTab : .previousTab
+        case .windows: increasing ? .nextWindow : .previousWindow
+        case .desktops: increasing ? .nextDesktop : .previousDesktop
         }
     }
 }
@@ -212,6 +231,7 @@ public struct DialRouter: Sendable {
 public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
     case none, previousDesktop, nextDesktop, missionControl, dismiss, previousWindow, nextWindow, previousTab, nextTab
     case playPause, mute, volumeUp, volumeDown, brightnessUp, brightnessDown
+    case scrollUp, scrollDown, scrollLeft, scrollRight, zoomIn, zoomOut
     /// Kinesis's own switches, offered in developer mode. They send no shortcut.
     case toggleAirCursor, toggleHandwriting
     public var id: String { rawValue }
@@ -234,6 +254,12 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .volumeDown: "Volume down"
         case .brightnessUp: "Brightness up"
         case .brightnessDown: "Brightness down"
+        case .scrollUp: "Scroll up"
+        case .scrollDown: "Scroll down"
+        case .scrollLeft: "Scroll left"
+        case .scrollRight: "Scroll right"
+        case .zoomIn: "Zoom in"
+        case .zoomOut: "Zoom out"
         case .toggleAirCursor: "Air cursor on / off"
         case .toggleHandwriting: "Handwriting on / off"
         }
@@ -253,6 +279,12 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .mute: "mute"
         case .volumeUp, .brightnessUp: "+"
         case .volumeDown, .brightnessDown: "−"
+        case .scrollUp: "↑"
+        case .scrollDown: "↓"
+        case .scrollLeft: "←"
+        case .scrollRight: "→"
+        case .zoomIn: "⌘ +"
+        case .zoomOut: "⌘ −"
         case .toggleAirCursor, .toggleHandwriting: "—"
         }
     }
@@ -260,6 +292,9 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .none, .playPause, .mute, .volumeUp, .volumeDown, .brightnessUp, .brightnessDown,
              .toggleAirCursor, .toggleHandwriting: nil
+        case .scrollUp, .scrollDown, .scrollLeft, .scrollRight: nil
+        case .zoomIn: 24
+        case .zoomOut: 27
         case .previousDesktop: 123
         case .nextDesktop: 124
         case .missionControl: 126
@@ -268,7 +303,7 @@ public enum MacAction: String, CaseIterable, Codable, Identifiable, Sendable {
         case .previousTab, .nextTab: 48
         }
     }
-    public var usesCommand: Bool { self == .previousWindow || self == .nextWindow }
+    public var usesCommand: Bool { [.previousWindow, .nextWindow, .zoomIn, .zoomOut].contains(self) }
     public var usesControl: Bool { [.previousDesktop, .nextDesktop, .missionControl, .previousTab, .nextTab].contains(self) }
     public var usesShift: Bool { self == .previousWindow || self == .previousTab }
 }

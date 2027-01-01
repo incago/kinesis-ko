@@ -58,8 +58,8 @@ struct SetupView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: step)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: model.live)
         .onReceive(model.dialTurns) { delta in
-            guard step == 2 else { return }
-            let ticks = practiceRouter.turn(delta: delta, sensitivity: model.dialSensitivity,
+            guard step == 2, model.dialFinger == .index else { return }
+            let ticks = practiceRouter.turn(delta: delta, sensitivity: model.indexDial.sensitivity,
                                             now: ProcessInfo.processInfo.systemUptime)
             guard ticks != 0 else { return }
             hasTurned = true
@@ -223,7 +223,7 @@ struct SetupView: View {
                 readyRow("arrow.left.arrow.right", "swipe left or right", "switch desktops")
                 readyRow("arrow.up", "swipe up", (model.mappings[.up] ?? .none).title.lowercased())
                 readyRow("playpause", "index double tap", (model.tapMappings[.indexDoubleTap] ?? .none).title.lowercased())
-                readyRow("dial.low", "pinch + turn", model.dialTarget.title.lowercased(), last: true)
+                readyRow("dial.low", "index turn", model.indexDial.target.title.lowercased(), last: true)
                 Text("change any of them later under gestures.")
                     .font(KinesisType.micro).foregroundStyle(KinesisStyle.secondary).padding(.top, 14)
             }.frame(width: 460)

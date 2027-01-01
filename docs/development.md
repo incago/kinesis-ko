@@ -29,9 +29,22 @@ codesign --verify --deep --strict dist/preview/Kinesis.app
 lipo -archs dist/preview/Kinesis.app/Contents/MacOS/Kinesis
 ```
 
-테스트 실패가 없고 마지막 출력에 `arm64`와 `x86_64`가 모두 보이면 기본 검증을 마친 것입니다. `--stage-only`는 `dist/preview/Kinesis.app`만 교체합니다. 빌드만 확인할 때는 앱을 실행할 필요가 없습니다.
+테스트 실패가 없고 마지막 출력에 `arm64`와 `x86_64`가 모두 보이면 기본 검증을 마친 것입니다. 위 공개 빌드 명령은 `dist/preview/Kinesis.app`만 교체합니다. 빌드만 확인할 때는 앱을 실행할 필요가 없습니다.
 
 `KINESIS_PUBLIC_BUILD=1`은 해당 명령에서만 임시 서명(ad hoc)을 선택하고 실행 파일의 로컬 디버그 경로를 검사합니다. Apple 공증은 포함되지 않습니다. 평소 개발용 셸에 이 변수를 상시 설정하면 고정 서명을 건너뜁니다.
+
+### 권한 설정에서 빌드 구분하기
+
+| 빌드 명령 | 선택할 앱 | 센서 기록 도구 |
+| --- | --- | --- |
+| `./scripts/build.sh` | `dist/Kinesis.app` | 없음 |
+| `./scripts/build.sh --stage-only` | `dist/preview/Kinesis Dev.app` | 없음 |
+| `./scripts/build.sh --dev` | `dist/Kinesis Dev.app` | 포함 |
+| `KINESIS_PUBLIC_BUILD=1 ./scripts/build.sh --stage-only` | `dist/preview/Kinesis.app` | 없음 |
+
+위 표는 기존 빌드 환경 변수를 해제한 경우입니다. `KINESIS_DEV=1`은 `--dev`와 동일합니다. `--dev --stage-only`를 함께 사용하면 기록 도구가 포함된 앱이 `dist/preview/Kinesis Dev.app`에 만들어집니다.
+
+로컬 미리보기에 손쉬운 사용 권한을 설정하려면 시스템 설정 → 개인정보 보호 및 보안 → 손쉬운 사용에서 `+`를 누르고 `dist/preview/Kinesis Dev.app`을 고르세요. 릴리즈와 앱 식별자, 설정, 등록 키를 공유합니다. 이름만으로 권한이 분리되지는 않으므로 실행할 경로를 확인하세요.
 
 ## 3. 반복 실행을 위한 로컬 서명
 

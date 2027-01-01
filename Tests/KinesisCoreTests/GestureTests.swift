@@ -136,15 +136,43 @@ private func gesture(_ sequence: Int, time: Double = 100, action: String = "left
     #expect(router.gesture(from: gesture(1, action: "tap", finger: "middle"), now: 100) == .tap(.middleTap))
 }
 
-@Test func aMiddleHoldIsAGestureAndAnIndexHoldIsNot() {
+@Test func holdsIdentifyThePinchedFingerBeforeDialFiltering() {
     var router = GestureRouter()
     func hold(_ finger: String, sequence: UInt64) -> BandGesture {
         BandGesture(sequence: sequence, timestampUs: sequence, finger: finger, action: "press",
                     derivedAction: "buttonHold", synthetic: false, receivedAt: 100)
     }
     #expect(router.gesture(from: hold("middle", sequence: 1), now: 100) == .tap(.middleHold))
-    // Holding the index finger is the dial, so it never fires an action of its own.
-    #expect(router.gesture(from: hold("index", sequence: 2), now: 100) == nil)
+    #expect(router.gesture(from: hold("index", sequence: 2), now: 100) == .tap(.indexHold))
     #expect(TapGesture.middleHold.label == "Middle hold" && TapGesture.middleHold.finger == "middle")
     #expect(TapGesture.indexDoubleTap.motion == "double tap" && TapGesture.middleTap.motion == "tap")
+}
+
+@Test func dialTargetsRouteBothDirections() {
+    let pairs: [(DialTarget, MacAction, MacAction)] = [
+        (.volume, .volumeUp, .volumeDown), (.brightness, .brightnessUp, .brightnessDown),
+        (.scroll, .scrollDown, .scrollUp), (.horizontalScroll, .scrollRight, .scrollLeft),
+        (.zoom, .zoomIn, .zoomOut), (.tabs, .nextTab, .previousTab),
+        (.windows, .nextWindow, .previousWindow), (.desktops, .nextDesktop, .previousDesktop),
+        (.none, .none, .none)
+    ]
+    for (target, positive, negative) in pairs {
+        #expect(target.action(increasing: true) == positive)
+        #expect(target.action(increasing: false) == negative)
+    }
+}
+
+@Test func holdResolutionRejectsSyntheticReleasesAndKeepsFingersIndependent() {
+    var filter = PinchActions()
+    func message(_ finger: String, _ action: String, synthetic: Bool = false) -> BandGesture {
+        BandGesture(sequence: 1, timestampUs: 1, finger: finger, action: action, synthetic: synthetic)
+    }
+    let hold = RecognizedGesture.tap(.indexHold)
+    #expect(filter.resolve(hold, message: message("index", "hold"), dialEnabled: true, now: 1) == nil)
+    #expect(filter.resolve(nil, message: message("index", "release", synthetic: true), dialEnabled: true, now: 1.1) == nil)
+    #expect(filter.resolve(nil, message: message("index", "release"), dialEnabled: true, now: 1.2) == hold)
+    filter.turn(.middle)
+    filter.end(at: 2)
+    #expect(filter.resolve(.tap(.middleTap), message: message("middle", "tap"), dialEnabled: true, now: 2.1) == nil)
+    #expect(filter.resolve(hold, message: message("index", "hold"), dialEnabled: false, now: 2.1) == hold)
 }

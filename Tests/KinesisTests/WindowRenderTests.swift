@@ -68,6 +68,42 @@ private struct AllowedControls: MacControls {
     }
 }
 
+@Test @MainActor func overviewKeepsAllTwelveGesturesWhenAssignmentsChange() async {
+    let model = BandModel(defaults: MemoryDefaults(), connection: StagedConnection(),
+                          controls: AllowedControls(), sessionStore: NoSession())
+    let map = GestureMap(model: model)
+    let original = map.entries.map(\.id)
+    #expect(original.count == 12)
+    #expect(Set(original) == Set(["left", "right", "up", "down", "indexTap", "middleTap",
+                                  "indexDoubleTap", "middleDoubleTap", "indexHold", "middleHold",
+                                  "index", "middle"]))
+
+    model.mappings = [:]
+    model.tapMappings = [:]
+    model.indexDial.target = .none
+    model.middleDial.target = .none
+    #expect(map.entries.map(\.id) == original)
+    #expect(map.entries.allSatisfy { $0.action == nil })
+
+    model.mappings[.up] = .missionControl
+    model.tapMappings[.indexHold] = .mute
+    model.middleDial.target = .scroll
+    #expect(map.entries.map(\.id) == original)
+    #expect(map.entries.compactMap(\.action) == ["mission control", "mute / unmute", "scroll"])
+    let size = WorkspaceSize.minimum
+    let viewport = CGSize(width: size.width - WorkspaceSize.sidebar - 1, height: size.height)
+    for language in AppLanguage.allCases {
+        let page = OverviewPage(model: model, viewport: viewport)
+            .frame(width: viewport.width - 64)
+            .environment(\.locale, language.locale)
+            .environment(\.handStandIn, NSImage(size: CGSize(width: 10, height: 10)))
+            .environment(\.motionless, true)
+        let height = NSHostingView(rootView: page).fittingSize.height
+        #expect(height + WorkspaceSize.headerInset <= size.height)
+    }
+    await model.shutdown()
+}
+
 @Test @MainActor func hangulControlsFitSmallestWindow() {
     let lab = JamoLab()
     let width = WorkspaceSize.minimum.width - WorkspaceSize.sidebar - 1 - 64
@@ -106,7 +142,7 @@ private struct AllowedControls: MacControls {
             connection.send(.handedness(.right))
             model.toggleControls()
             // A held pinch lights the accent everywhere it lives: the hand, the electrodes, the row.
-            if turning { connection.send(.dialState(true)) }
+            if turning { connection.send(.dialState(.index)) }
             if emg {
                 model.developerMode = true
                 model.rawEMGEnabled = true

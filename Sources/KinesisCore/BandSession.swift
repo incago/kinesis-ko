@@ -34,7 +34,7 @@ public final class BandSession {
     private var offeredParameters: UInt64?
     private var channelTypes: [UInt16: UInt32] = [:]
     private var dial = PinchDial()
-    private var emittedEngagement = false
+    private var emittedEngagement: DialFinger?
     private var dialPending = 0.0
     private var lastDial = -Double.infinity
     private var lastHeartbeat = -Double.infinity
